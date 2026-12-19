@@ -1,0 +1,22 @@
+{
+  "name": "schades",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Scaffold a Next.js project and push it to GitHub from your terminal or coding agent",
+  "bin": {
+    "schades": "./bin/schades.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "cross-spawn": "^8.0.0"
+  }
+}
