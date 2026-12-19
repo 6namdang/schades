@@ -30,3 +30,5 @@ schades geo download GSE2034 --out data/GSE2034
 ```
 
 Each command returns JSON. Use `next_offset` from a search result as `--offset` to fetch the next page. Use `--file NAME` to download a specific file listed by `geo files`, including submitter-provided single-cell matrices.
+
+For a single-cell Series like `GSE138266`, use `geo view GSE138266 --details` for cohort design, sample sources, platforms, and citations. Repeat `--file NAME` to download selected files, or use `geo download GSE138266 --all` for all files GEO lists for that Series. Use a `GSM` accession for one sample's files.

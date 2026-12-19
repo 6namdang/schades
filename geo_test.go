@@ -173,4 +173,13 @@ func TestGEOCommands(t *testing.T) {
 			t.Fatalf("partial transfer: exit %d, stdout %q, stderr %q, file %q, errors %v, %v, entries %v", code, out, stderr, data, err, dirErr, entries)
 		}
 	})
+	t.Run("a partial batch keeps complete files without exposing staged data", func(t *testing.T) {
+		dir := t.TempDir()
+		out, stderr, status := call("geo", "download", "GSE2034", "--file", matrix, "--file", "broken.csv", "--out", dir)
+		entries, err := os.ReadDir(dir)
+		if out != "" || !strings.Contains(stderr, "stopped after 1 of 2") || status == 0 ||
+			err != nil || len(entries) != 1 || entries[0].Name() != matrix {
+			t.Fatalf("unexpected partial batch: %q, %q, %d, entries %v, error %v", out, stderr, status, entries, err)
+		}
+	})
 }

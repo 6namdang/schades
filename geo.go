@@ -35,19 +35,20 @@ type geoSample struct {
 }
 
 type geoRecord struct {
-	Accession      string      `json:"accession"`
-	Type           string      `json:"type"`
-	Title          string      `json:"title"`
-	Organism       string      `json:"organism,omitempty"`
-	Summary        string      `json:"summary,omitempty"`
-	ExperimentType string      `json:"experiment_type,omitempty"`
-	Published      string      `json:"published,omitempty"`
-	SampleCount    *int        `json:"sample_count,omitempty"`
-	Samples        []geoSample `json:"samples,omitempty"`
-	PubMedIDs      []string    `json:"pubmed_ids,omitempty"`
-	Series         []string    `json:"series_accessions,omitempty"`
-	Platforms      []string    `json:"platform_accessions,omitempty"`
-	Source         string      `json:"source_url"`
+	Accession      string            `json:"accession"`
+	Type           string            `json:"type"`
+	Title          string            `json:"title"`
+	Organism       string            `json:"organism,omitempty"`
+	Summary        string            `json:"summary,omitempty"`
+	ExperimentType string            `json:"experiment_type,omitempty"`
+	Published      string            `json:"published,omitempty"`
+	SampleCount    *int              `json:"sample_count,omitempty"`
+	Samples        []geoSample       `json:"samples,omitempty"`
+	PubMedIDs      []string          `json:"pubmed_ids,omitempty"`
+	Series         []string          `json:"series_accessions,omitempty"`
+	Platforms      []string          `json:"platform_accessions,omitempty"`
+	Source         string            `json:"source_url"`
+	Details        *geoSeriesDetails `json:"details,omitempty"`
 }
 
 type geoSummary struct {
@@ -146,7 +147,9 @@ func prefixedIDs(prefix, raw string) []string {
 }
 
 func (c geoClient) entrez(ctx context.Context, operation string, query url.Values, result any) error {
-	query.Set("db", "gds")
+	if !query.Has("db") {
+		query.Set("db", "gds")
+	}
 	query.Set("retmode", "json")
 	query.Set("tool", "schades")
 	if c.email != "" {

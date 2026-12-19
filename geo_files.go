@@ -27,6 +27,22 @@ type geoFiles struct {
 	Files     []geoFile `json:"files"`
 }
 
+func (list geoFiles) exact(name string) (geoFile, error) {
+	var match geoFile
+	for _, file := range list.Files {
+		if file.Name == name {
+			if match.Name != "" {
+				return geoFile{}, fmt.Errorf("%s lists multiple files named %q", list.Accession, name)
+			}
+			match = file
+		}
+	}
+	if match.Name == "" {
+		return geoFile{}, fmt.Errorf("%s has no listed file %q; run schades geo files %s", list.Accession, name, list.Accession)
+	}
+	return match, nil
+}
+
 type geoDownload struct {
 	Accession string `json:"accession"`
 	geoFile
@@ -34,17 +50,30 @@ type geoDownload struct {
 	Bytes int64  `json:"bytes"`
 }
 
-func (c geoClient) files(ctx context.Context, acc string) (geoFiles, error) {
+type geoDownloadBatch struct {
+	Accession string        `json:"accession"`
+	Downloads []geoDownload `json:"downloads"`
+	Bytes     int64         `json:"bytes"`
+}
+
+func (c geoClient) accessionRoot(acc string) string {
 	prefix := acc[:3]
 	group := acc[:max(3, len(acc)-3)] + "nnn"
 	category := map[string]string{"GSE": "series", "GSM": "samples", "GPL": "platforms", "GDS": "datasets"}[prefix]
-	root := c.ftp + "/" + category + "/" + group + "/" + acc + "/"
-	dirs := []struct{ path, kind string }{{"suppl", "supplementary"}}
-	switch prefix {
+	return c.ftp + "/" + category + "/" + group + "/" + acc + "/"
+}
+
+func (c geoClient) files(ctx context.Context, acc string) (geoFiles, error) {
+	type directory struct{ path, kind string }
+	root := c.accessionRoot(acc)
+	dirs := []directory{{"suppl", "supplementary"}}
+	switch acc[:3] {
 	case "GSE":
-		dirs = append(dirs, struct{ path, kind string }{"matrix", "series-matrix"})
+		dirs = append(dirs, directory{"matrix", "series-matrix"}, directory{"soft", "family-soft"}, directory{"miniml", "family-miniml"})
+	case "GPL":
+		dirs = append(dirs, directory{"soft", "family-soft"}, directory{"miniml", "family-miniml"})
 	case "GDS":
-		dirs = []struct{ path, kind string }{{"soft", "dataset-soft"}}
+		dirs = []directory{{"soft", "dataset-soft"}}
 	}
 
 	result := geoFiles{Accession: acc, Files: []geoFile{}}
@@ -135,29 +164,57 @@ func geoHrefName(href string) string {
 	return name
 }
 
-func (c geoClient) download(ctx context.Context, acc, name, dir string) (geoDownload, error) {
+func (c geoClient) download(ctx context.Context, acc, dir string, names []string, all bool) (any, error) {
 	list, err := c.files(ctx, acc)
 	if err != nil {
-		return geoDownload{}, err
+		return nil, err
 	}
 	var selected []geoFile
-	for _, file := range list.Files {
-		if (name == "" && file.Kind == "series-matrix") || (name != "" && file.Name == name) {
+	switch {
+	case all:
+		selected = list.Files
+		if len(selected) == 0 {
+			return nil, fmt.Errorf("%s has no listed GEO files", acc)
+		}
+	case len(names) == 0:
+		for _, file := range list.Files {
+			if file.Kind == "series-matrix" {
+				selected = append(selected, file)
+			}
+		}
+		if len(selected) != 1 {
+			return nil, fmt.Errorf("%s does not have exactly one Series Matrix; run schades geo files %s and choose --file NAME or --all", acc, acc)
+		}
+	default:
+		for _, name := range names {
+			file, err := list.exact(name)
+			if err != nil {
+				return nil, err
+			}
 			selected = append(selected, file)
 		}
 	}
-	switch {
-	case len(selected) == 1:
+	if !all && len(selected) == 1 {
 		return c.save(ctx, acc, dir, selected[0])
-	case name != "" && len(selected) == 0:
-		return geoDownload{}, fmt.Errorf("%s has no listed file %q; run schades geo files %s", acc, name, acc)
-	case name != "":
-		return geoDownload{}, fmt.Errorf("%s lists multiple files named %q", acc, name)
-	case len(selected) == 0:
-		return geoDownload{}, fmt.Errorf("%s has no Series Matrix; run schades geo files %s and choose a file with --file", acc, acc)
-	default:
-		return geoDownload{}, fmt.Errorf("%s has multiple Series Matrices; run schades geo files %s and choose one with --file", acc, acc)
 	}
+	seen := make(map[string]bool, len(selected))
+	for _, file := range selected {
+		key := strings.ToLower(file.Name)
+		if seen[key] {
+			return nil, fmt.Errorf("selected filenames collide at %q; download them separately to distinct folders", file.Name)
+		}
+		seen[key] = true
+	}
+	batch := geoDownloadBatch{Accession: acc, Downloads: make([]geoDownload, 0, len(selected))}
+	for _, file := range selected {
+		saved, err := c.save(ctx, acc, dir, file)
+		if err != nil {
+			return nil, fmt.Errorf("download stopped after %d of %d files (completed files kept in %s): %w", len(batch.Downloads), len(selected), dir, err)
+		}
+		batch.Downloads = append(batch.Downloads, saved)
+		batch.Bytes += saved.Bytes
+	}
+	return batch, nil
 }
 
 func (c geoClient) save(ctx context.Context, acc, dir string, file geoFile) (geoDownload, error) {

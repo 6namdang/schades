@@ -16,13 +16,15 @@ import (
 
 const geoUsage = `Usage:
   schades geo search QUERY [--organism NAME] [--type TYPE] [--limit N] [--offset N]
-  schades geo view ACCESSION
-  schades geo files ACCESSION
-  schades geo download ACCESSION [--file NAME] [--out DIR]
+  schades geo view ACCESSION [--details]
+  schades geo files ACCESSION [--file NAME]
+  schades geo download ACCESSION [--file NAME ... | --all] [--out DIR]
 
 Accessions: GSE (series), GSM (sample), GPL (platform), GDS (curated dataset).
 Search defaults to Series records. Types: series, dataset, sample, platform, all.
-Download the only Series Matrix by default, or select a file listed by geo files.
+View --details adds submitted metadata and citations for a GEO Series (GSE).
+Download the only Series Matrix by default, select exact names with --file,
+or use --all for all GEO files listed for that accession.
 Commands write JSON to stdout and errors to stderr.`
 
 func main() {
@@ -71,14 +73,13 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 		if !geoAccession.MatchString(acc) {
 			return fail(2, fmt.Errorf("invalid GEO accession %q (expected GSE, GSM, GPL, or GDS followed by digits)", args[2]))
 		}
-		if action != "download" && len(args) != 3 {
-			return fail(2, fmt.Errorf("unexpected arguments for geo %s; run schades --help", action))
-		}
 	}
 
 	timeout := 30 * time.Second
 	if action == "download" {
 		timeout = time.Hour
+	} else if action == "view" && len(args) > 3 {
+		timeout = 5 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -96,13 +97,60 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 		}
 		result, err = client.search(ctx, options)
 	case "view":
-		result, err = client.view(ctx, acc)
+		flags := flag.NewFlagSet("geo view", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		details := flags.Bool("details", false, "include Series SOFT metadata and citations")
+		if err := flags.Parse(args[3:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				fmt.Fprintln(out, geoUsage)
+				return 0
+			}
+			return fail(2, err)
+		}
+		if flags.NArg() != 0 {
+			return fail(2, errors.New("expected only --details after the accession"))
+		}
+		if *details {
+			if !strings.HasPrefix(acc, "GSE") {
+				return fail(2, errors.New("--details requires a GEO Series (GSE) accession"))
+			}
+			result, err = client.viewSeriesDetails(ctx, acc)
+		} else {
+			result, err = client.view(ctx, acc)
+		}
 	case "files":
-		result, err = client.files(ctx, acc)
+		flags := flag.NewFlagSet("geo files", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		name := flags.String("file", "", "show only this exact filename")
+		if err := flags.Parse(args[3:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				fmt.Fprintln(out, geoUsage)
+				return 0
+			}
+			return fail(2, err)
+		}
+		if flags.NArg() != 0 || (flags.NFlag() != 0 && *name == "") {
+			return fail(2, errors.New("expected only --file NAME after the accession"))
+		}
+		list, listErr := client.files(ctx, acc)
+		if listErr == nil && *name != "" {
+			var file geoFile
+			file, listErr = list.exact(*name)
+			list.Files = []geoFile{file}
+		}
+		result, err = list, listErr
 	case "download":
 		flags := flag.NewFlagSet("geo download", flag.ContinueOnError)
 		flags.SetOutput(io.Discard)
-		name := flags.String("file", "", "exact filename from geo files")
+		var names []string
+		flags.Func("file", "exact filename from geo files (repeatable)", func(name string) error {
+			if name == "" {
+				return errors.New("filename must not be empty")
+			}
+			names = append(names, name)
+			return nil
+		})
+		all := flags.Bool("all", false, "download all listed files for this accession")
 		outDir := flags.String("out", acc, "destination directory")
 		if err := flags.Parse(args[3:]); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
@@ -112,9 +160,12 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 			return fail(2, err)
 		}
 		if flags.NArg() != 0 || *outDir == "" {
-			return fail(2, errors.New("expected --file NAME and/or --out DIR after the accession"))
+			return fail(2, errors.New("expected --file NAME, --all, or --out DIR after the accession"))
 		}
-		result, err = client.download(ctx, acc, *name, *outDir)
+		if *all && len(names) != 0 {
+			return fail(2, errors.New("--all and --file cannot be used together"))
+		}
+		result, err = client.download(ctx, acc, *outDir, names, *all)
 	default:
 		return fail(2, fmt.Errorf("unknown GEO command %q; run schades --help", action))
 	}

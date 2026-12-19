@@ -37,11 +37,22 @@ schades geo download GSE2034 --out data/GSE2034
 ```
 
 - `search` discovers public GEO records by keyword, phrase, or [Entrez query](https://www.ncbi.nlm.nih.gov/geo/info/qqtutorial.html) and returns accessions and brief metadata. It searches Series (`GSE`) by default; `--type` can select `series`, `dataset`, `sample`, `platform`, or `all`. `--limit` is 1–50 (default 20). Pass the returned `next_offset` as `--offset` to fetch the next page. Search matches study metadata, not values inside expression matrices.
-- `view` looks up an exact `GSE` (series), `GSM` (sample), `GPL` (platform), or `GDS` (curated dataset) accession using [NCBI GEO's Entrez interface](https://www.ncbi.nlm.nih.gov/geo/info/geo_paccess.html). It returns the title, available study metadata and sample accessions, and the link to the GEO Accession Viewer.
-- `files` lists the published [GEO downloads](https://www.ncbi.nlm.nih.gov/geo/info/download.html) for that accession, with each filename, file kind, and direct URL. For single-cell studies, look for submitter-provided counts, barcodes, and features in the series or sample supplementary files. Supplementary formats vary by study; not every file is an expression matrix.
-- `download` selects the Series Matrix when there is exactly one. Use `--file NAME` to select an exact filename from `files` when downloading a supplementary file, a curated dataset file, or one of multiple matrices. GEO files are saved in their original format. The default destination is a folder named after the accession. A successful download can replace an older copy of the same file.
+- `view` looks up an exact `GSE` (series), `GSM` (sample), `GPL` (platform), or `GDS` (curated dataset) accession using [NCBI GEO's Entrez interface](https://www.ncbi.nlm.nih.gov/geo/info/geo_paccess.html). For a Series, `--details` adds submitted study design, sample sources and characteristics, platforms, related database links, GEO lifecycle dates, and PubMed citations when available.
+- `files` lists the published [GEO downloads](https://www.ncbi.nlm.nih.gov/geo/info/download.html) for the accession, with each filename, kind, and direct URL. Use `--file NAME` to inspect one exact file. For single-cell data, the actual counts, barcodes, and features may be supplementary files rather than the Series Matrix.
+- `download` selects the Series Matrix when there is exactly one. Pass `--file NAME` once for one file, repeat it to select several, or pass `--all` for every file listed for that accession. `--all` does not follow linked sample or SRA records or extract archives. Files are saved as published, to a folder named after the accession unless `--out DIR` is supplied. A successful download can replace an older copy of the same file.
 
-Each command writes one JSON object to stdout. Download results include `path` and `bytes`; errors go to stderr with a nonzero exit status. No login is needed for public records. Optional `NCBI_EMAIL` and `NCBI_API_KEY` environment variables are forwarded to NCBI only for metadata lookups. Run `schades --help` for command syntax.
+Each command writes one JSON object to stdout. Single-file downloads report `path` and `bytes`; batches report a `downloads` array. If a batch fails, it exits nonzero and keeps the files already completed. No login is needed for public records. Optional `NCBI_EMAIL` and `NCBI_API_KEY` environment variables are forwarded to NCBI only for metadata lookups. Run `schades --help` for command syntax.
+
+Single-cell example: GEO Series `GSE138266` has 22 samples, a Series Matrix, and a supplementary archive. To avoid downloading the full archive, choose any sample accession from the view and list or download just its files:
+
+```sh
+schades geo view GSE138266 --details
+schades geo files GSE138266
+schades geo files GSE138266 --file GSE138266_RAW.tar
+schades geo download GSE138266 --file filelist.txt --out data/GSE138266
+schades geo download GSM4104122 --all --out data/GSM4104122
+schades geo download GSE138266 --all --out data/GSE138266
+```
 
 ## Development and releases
 
