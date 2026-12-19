@@ -47,12 +47,12 @@ func TestPubMedSearchCommand(t *testing.T) {
 				t.Errorf("search did not target PubMed: %s", r.URL.RawQuery)
 			}
 			switch query.Get("term") {
-			case `"Claire Hu"[au]`:
+			case `Claire Hu[au]`:
 				if query.Get("retmax") != "10" || query.Get("retstart") != "0" {
 					t.Errorf("default PubMed pagination: %s", r.URL.RawQuery)
 				}
 				fmt.Fprint(w, `{"esearchresult":{"count":"3","idlist":["31915294","11111111"]}}`)
-			case `"Claire Hu"[au] AND "Harvard"[ad]`:
+			case `Claire Hu[au] AND "Harvard"[ad]`:
 				fmt.Fprint(w, `{"esearchresult":{"count":"1","idlist":["31915294"]}}`)
 			case `31915294[pmid]`:
 				fmt.Fprint(w, `{"esearchresult":{"count":"1","idlist":["31915294"]}}`)

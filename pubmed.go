@@ -124,7 +124,9 @@ func (o pubmedSearchOptions) term() string {
 			parts = append(parts, fmt.Sprintf("%q[%s]", value, tag))
 		}
 	}
-	add(o.name, "au")
+	if o.name != "" {
+		parts = append(parts, o.name+"[au]")
+	}
 	add(o.title, "ti")
 	add(o.keyword, "tw")
 	if o.pmid != "" {
