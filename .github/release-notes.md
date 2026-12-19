@@ -21,6 +21,14 @@ The installer adds `%LOCALAPPDATA%\schades\bin` to your user `PATH`. If PowerShe
 
 You can also download the executable for your platform directly from the assets below. `darwin` means macOS; `amd64` means x64.
 
+### Search NCBI PubMed
+```sh
+schades pubmed search --name "Claire Hu" --limit 10
+schades pubmed search --pmid 31915294
+```
+
+New in v0.8.0: `pubmed search` returns complete paper records, including abstract, authors, journal, date, linked GEO accessions, and file lists. Use `--limit` and `--offset` to page through matches.
+
 ### Pull NCBI GEO data
 ```sh
 schades geo search "adult midgut single cell atlas" --limit 3 --include-files

@@ -1,0 +1,379 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"flag"
+	"fmt"
+	"html"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode"
+)
+
+var pubmedID = regexp.MustCompile(`^[1-9][0-9]*$`)
+
+type pubmedSearchOptions struct {
+	name, title, keyword, pmid           string
+	abstract, journal, affiliation, mesh string
+	doi, year                            string
+	limit, offset                        int
+}
+
+type pubmedDataset struct {
+	Accession string `json:"accession"`
+	Title     string `json:"title,omitempty"`
+	geoFileInventory
+}
+
+type pubmedPaper struct {
+	PMID      string          `json:"pmid"`
+	Title     string          `json:"title"`
+	Abstract  string          `json:"abstract,omitempty"`
+	Authors   []string        `json:"authors"`
+	Journal   string          `json:"journal,omitempty"`
+	Published string          `json:"published,omitempty"`
+	DOI       string          `json:"doi,omitempty"`
+	Source    string          `json:"source_url"`
+	Datasets  []pubmedDataset `json:"datasets"`
+}
+
+type pubmedSearchPage struct {
+	Query      pubmedSearchOptions `json:"query"`
+	Total      int                 `json:"total"`
+	Offset     int                 `json:"offset"`
+	NextOffset *int                `json:"next_offset,omitempty"`
+	Results    []pubmedPaper       `json:"results"`
+}
+
+func (o pubmedSearchOptions) MarshalJSON() ([]byte, error) {
+	query := map[string]string{}
+	for key, value := range map[string]string{
+		"name": o.name, "title": o.title, "keyword": o.keyword, "pmid": o.pmid,
+		"abstract": o.abstract, "journal": o.journal, "affiliation": o.affiliation,
+		"mesh": o.mesh, "doi": o.doi, "year": o.year,
+	} {
+		if value != "" {
+			query[key] = value
+		}
+	}
+	return json.Marshal(query)
+}
+
+func parsePubMedSearch(args []string) (pubmedSearchOptions, error) {
+	flags := flag.NewFlagSet("pubmed search", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	var options pubmedSearchOptions
+	flags.StringVar(&options.name, "name", "", "author name")
+	flags.StringVar(&options.title, "title", "", "paper title")
+	flags.StringVar(&options.keyword, "keyword", "", "keyword")
+	flags.StringVar(&options.pmid, "pmid", "", "PubMed ID")
+	flags.StringVar(&options.abstract, "abstract", "", "abstract text")
+	flags.StringVar(&options.journal, "journal", "", "journal name")
+	flags.StringVar(&options.affiliation, "affiliation", "", "author affiliation")
+	flags.StringVar(&options.mesh, "mesh", "", "MeSH term")
+	flags.StringVar(&options.doi, "doi", "", "DOI")
+	flags.StringVar(&options.year, "year", "", "publication year")
+	flags.IntVar(&options.limit, "limit", 10, "maximum results per page")
+	flags.IntVar(&options.offset, "offset", 0, "number of results to skip")
+	if err := flags.Parse(args); err != nil {
+		return options, err
+	}
+	if flags.NArg() != 0 {
+		return options, errors.New("pass PubMed search filters as flags, for example --name \"Claire Hu\"")
+	}
+	if options.limit < 1 || options.limit > 50 || options.offset < 0 {
+		return options, errors.New("--limit must be 1–50 and --offset must be nonnegative")
+	}
+	for _, field := range []*string{
+		&options.name, &options.title, &options.keyword, &options.pmid, &options.abstract,
+		&options.journal, &options.affiliation, &options.mesh, &options.doi, &options.year,
+	} {
+		*field = strings.TrimSpace(*field)
+	}
+	if options.name == "" && options.title == "" && options.keyword == "" && options.pmid == "" &&
+		options.abstract == "" && options.journal == "" && options.affiliation == "" &&
+		options.mesh == "" && options.doi == "" && options.year == "" {
+		return options, errors.New("provide at least one PubMed search flag, such as --name, --title, --keyword, or --pmid")
+	}
+	if options.pmid != "" && !pubmedID.MatchString(options.pmid) {
+		return options, fmt.Errorf("invalid PubMed ID %q", options.pmid)
+	}
+	for _, value := range []string{
+		options.name, options.title, options.keyword, options.abstract, options.journal,
+		options.affiliation, options.mesh, options.doi, options.year,
+	} {
+		if strings.ContainsAny(value, "\"[]") {
+			return options, errors.New("search values cannot contain quotes or Entrez field tags")
+		}
+	}
+	return options, nil
+}
+
+func (o pubmedSearchOptions) term() string {
+	var parts []string
+	add := func(value, tag string) {
+		if value != "" {
+			parts = append(parts, fmt.Sprintf("%q[%s]", value, tag))
+		}
+	}
+	add(o.name, "au")
+	add(o.title, "ti")
+	add(o.keyword, "tw")
+	if o.pmid != "" {
+		parts = append(parts, o.pmid+"[pmid]")
+	}
+	add(o.abstract, "tiab")
+	add(o.journal, "ta")
+	add(o.affiliation, "ad")
+	add(o.mesh, "mh")
+	add(o.doi, "aid")
+	if o.year != "" {
+		parts = append(parts, o.year+"[dp]")
+	}
+	return strings.Join(parts, " AND ")
+}
+
+func (c geoClient) searchPubMed(ctx context.Context, options pubmedSearchOptions) (pubmedSearchPage, error) {
+	var response struct {
+		Result *struct {
+			Count string   `json:"count"`
+			IDs   []string `json:"idlist"`
+		} `json:"esearchresult"`
+	}
+	err := c.entrez(ctx, "esearch.fcgi", url.Values{
+		"db":       {"pubmed"},
+		"term":     {options.term()},
+		"retmax":   {strconv.Itoa(options.limit)},
+		"retstart": {strconv.Itoa(options.offset)},
+	}, &response)
+	if err != nil {
+		return pubmedSearchPage{}, err
+	}
+	if response.Result == nil {
+		return pubmedSearchPage{}, errors.New("NCBI PubMed returned no search result")
+	}
+	total, err := strconv.Atoi(response.Result.Count)
+	if err != nil || total < 0 {
+		return pubmedSearchPage{}, errors.New("NCBI PubMed returned an invalid result count")
+	}
+	page := pubmedSearchPage{Query: options, Total: total, Offset: options.offset, Results: []pubmedPaper{}}
+	ids := response.Result.IDs
+	if len(ids) == 0 {
+		return page, nil
+	}
+	papers, err := c.pubmedPapers(ctx, ids)
+	if err != nil {
+		return pubmedSearchPage{}, err
+	}
+	page.Results = papers
+	if options.offset < total && len(ids) < total-options.offset {
+		next := options.offset + len(ids)
+		page.NextOffset = &next
+	}
+	return page, nil
+}
+
+func (c geoClient) pubmedPapers(ctx context.Context, ids []string) ([]pubmedPaper, error) {
+	var summaries struct {
+		Result map[string]json.RawMessage `json:"result"`
+	}
+	if err := c.entrez(ctx, "esummary.fcgi", url.Values{
+		"db": {"pubmed"},
+		"id": {strings.Join(ids, ",")},
+	}, &summaries); err != nil {
+		return nil, err
+	}
+	abstracts, err := c.pubmedAbstracts(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	links, err := c.pubmedGEOLinks(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	papers := make([]pubmedPaper, 0, len(ids))
+	for _, id := range ids {
+		raw := summaries.Result[id]
+		if raw == nil {
+			return nil, fmt.Errorf("NCBI PubMed returned no summary for %s", id)
+		}
+		var row struct {
+			Title     string `json:"title"`
+			Journal   string `json:"fulljournalname"`
+			Published string `json:"pubdate"`
+			Authors   []struct {
+				Name string `json:"name"`
+			} `json:"authors"`
+			ArticleIDs []struct {
+				Type  string `json:"idtype"`
+				Value string `json:"value"`
+			} `json:"articleids"`
+		}
+		if err := json.Unmarshal(raw, &row); err != nil {
+			return nil, fmt.Errorf("invalid NCBI PubMed summary: %w", err)
+		}
+		paper := pubmedPaper{
+			PMID: id, Title: xmlPlain(row.Title), Abstract: abstracts[id],
+			Authors: []string{}, Journal: row.Journal, Published: row.Published,
+			Source:   "https://pubmed.ncbi.nlm.nih.gov/" + url.PathEscape(id) + "/",
+			Datasets: []pubmedDataset{},
+		}
+		for _, author := range row.Authors {
+			if author.Name != "" {
+				paper.Authors = append(paper.Authors, author.Name)
+			}
+		}
+		for _, articleID := range row.ArticleIDs {
+			if articleID.Type == "doi" {
+				paper.DOI = articleID.Value
+				break
+			}
+		}
+		datasets, err := c.pubmedDatasets(ctx, links[id])
+		if err != nil {
+			return nil, err
+		}
+		paper.Datasets = datasets
+		papers = append(papers, paper)
+	}
+	return papers, nil
+}
+
+func (c geoClient) pubmedAbstracts(ctx context.Context, ids []string) (map[string]string, error) {
+	data, err := c.entrezXML(ctx, "efetch.fcgi", url.Values{
+		"db":      {"pubmed"},
+		"id":      {strings.Join(ids, ",")},
+		"rettype": {"abstract"},
+		"retmode": {"xml"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var set struct {
+		Articles []struct {
+			Citation struct {
+				PMID    string `xml:"PMID"`
+				Article struct {
+					Abstract struct {
+						Texts []struct {
+							Inner string `xml:",innerxml"`
+						} `xml:"AbstractText"`
+					} `xml:"Abstract"`
+				} `xml:"Article"`
+			} `xml:"MedlineCitation"`
+		} `xml:"PubmedArticle"`
+	}
+	if err := xml.Unmarshal(data, &set); err != nil {
+		return nil, fmt.Errorf("invalid NCBI PubMed abstract: %w", err)
+	}
+	abstracts := make(map[string]string, len(ids))
+	for _, article := range set.Articles {
+		var parts []string
+		for _, text := range article.Citation.Article.Abstract.Texts {
+			if plain := xmlPlain(text.Inner); plain != "" {
+				parts = append(parts, plain)
+			}
+		}
+		abstracts[article.Citation.PMID] = strings.Join(parts, " ")
+	}
+	return abstracts, nil
+}
+
+func (c geoClient) pubmedGEOLinks(ctx context.Context, ids []string) (map[string][]string, error) {
+	query := url.Values{"dbfrom": {"pubmed"}, "db": {"gds"}}
+	query["id"] = ids
+	var response struct {
+		LinkSets []struct {
+			IDs        []string `json:"ids"`
+			LinkSetDBs []struct {
+				Links []string `json:"links"`
+			} `json:"linksetdbs"`
+		} `json:"linksets"`
+	}
+	if err := c.entrez(ctx, "elink.fcgi", query, &response); err != nil {
+		return nil, err
+	}
+	links := make(map[string][]string, len(ids))
+	for _, set := range response.LinkSets {
+		if len(set.IDs) != 1 {
+			return nil, errors.New("NCBI PubMed returned a combined GEO link set")
+		}
+		var uids []string
+		for _, db := range set.LinkSetDBs {
+			uids = append(uids, db.Links...)
+		}
+		links[set.IDs[0]] = uids
+	}
+	return links, nil
+}
+
+func (c geoClient) pubmedDatasets(ctx context.Context, uids []string) ([]pubmedDataset, error) {
+	datasets := []pubmedDataset{}
+	if len(uids) == 0 {
+		return datasets, nil
+	}
+	rows, err := c.summaries(ctx, uids)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if !geoAccession.MatchString(row.Accession) {
+			continue
+		}
+		datasets = append(datasets, pubmedDataset{Accession: row.Accession, Title: row.Title})
+	}
+	workers := min(4, len(datasets))
+	var wg sync.WaitGroup
+	for worker := range workers {
+		wg.Go(func() {
+			for i := worker; i < len(datasets); i += workers {
+				datasets[i].geoFileInventory = c.fileInventory(ctx, datasets[i].Accession)
+			}
+		})
+	}
+	wg.Wait()
+	return datasets, nil
+}
+
+func (c geoClient) entrezXML(ctx context.Context, operation string, query url.Values) ([]byte, error) {
+	query.Set("tool", "schades")
+	if c.email != "" {
+		query.Set("email", c.email)
+	}
+	if c.apiKey != "" {
+		query.Set("api_key", c.apiKey)
+	}
+	res, err := c.get(ctx, c.eutils+"/"+operation+"?"+query.Encode())
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("NCBI PubMed metadata request failed: HTTP %d %s", res.StatusCode, http.StatusText(res.StatusCode))
+	}
+	return readGEOMetadata(res.Body)
+}
+
+func xmlPlain(raw string) string {
+	var b strings.Builder
+	inTag := false
+	for _, r := range html.UnescapeString(raw) {
+		switch {
+		case r == '<':
+			inTag = true
+		case r == '>':
+			inTag = false
+		case !inTag:
+			b.WriteRune(r)
+		}
+	}
+	return strings.Join(strings.FieldsFunc(b.String(), unicode.IsSpace), " ")
+}

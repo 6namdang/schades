@@ -1,6 +1,6 @@
 # schades
 
-`schades` is a standalone CLI for coding agents and people to inspect gene-expression studies and pull files directly from NCBI GEO.
+`schades` is a standalone CLI for coding agents and people to search PubMed, inspect gene-expression studies, and pull files directly from NCBI GEO.
 
 ## Install
 
@@ -26,6 +26,16 @@ if ($LASTEXITCODE -eq 0) {
 The installer adds `%LOCALAPPDATA%\schades\bin` to your user `PATH`. If PowerShell's `RemoteSigned` policy flags the downloaded script, review it and run `Unblock-File -LiteralPath .\install.ps1` before retrying.
 
 You can also download the matching executable from [Releases](https://github.com/6namdang/schades-releases/releases). The `darwin` downloads are for macOS; `amd64` means x64.
+
+## NCBI PubMed
+
+```sh
+schades pubmed search --name "Claire Hu" --limit 10
+schades pubmed search --pmid 31915294
+schades pubmed search --name "Claire Hu" --affiliation Harvard --limit 10
+```
+
+`pubmed search` looks up papers by author name, title, keyword, PubMed ID, abstract, journal, affiliation, MeSH term, DOI, or year. Combine flags to narrow the search. Each result is a complete paper record: abstract, authors, journal, publication date, DOI, linked GEO accessions, and the files listed for those accessions. `--limit` is 1–50 (default 10). Pass the returned `next_offset` as `--offset` to fetch the next page. A paper with no GEO deposit still returns its publication details and an empty `datasets` array. This command does not download files; use `geo download` after choosing an accession and filename.
 
 ## NCBI GEO
 
