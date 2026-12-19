@@ -15,11 +15,13 @@ import (
 )
 
 const geoUsage = `Usage:
+  schades geo search QUERY [--organism NAME] [--type TYPE] [--limit N] [--offset N]
   schades geo view ACCESSION
   schades geo files ACCESSION
   schades geo download ACCESSION [--file NAME] [--out DIR]
 
 Accessions: GSE (series), GSM (sample), GPL (platform), GDS (curated dataset).
+Search defaults to Series records. Types: series, dataset, sample, platform, all.
 Download the only Series Matrix by default, or select a file listed by geo files.
 Commands write JSON to stdout and errors to stderr.`
 
@@ -54,7 +56,7 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 	}
 	isHelp := func(arg string) bool { return arg == "-h" || arg == "--help" || arg == "help" }
 	if isHelp(args[0]) || (args[0] == "geo" && (len(args) == 1 || isHelp(args[1]))) ||
-		(len(args) == 3 && args[0] == "geo" && isHelp(args[2])) {
+		(len(args) == 3 && args[0] == "geo" && (args[2] == "-h" || args[2] == "--help")) {
 		fmt.Fprintln(out, geoUsage)
 		return 0
 	}
@@ -62,13 +64,16 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 		return fail(2, errors.New("expected a GEO command; run schades --help"))
 	}
 
-	acc := strings.ToUpper(strings.TrimSpace(args[2]))
-	if !geoAccession.MatchString(acc) {
-		return fail(2, fmt.Errorf("invalid GEO accession %q (expected GSE, GSM, GPL, or GDS followed by digits)", args[2]))
-	}
 	action := args[1]
-	if action != "download" && len(args) != 3 {
-		return fail(2, fmt.Errorf("unexpected arguments for geo %s; run schades --help", action))
+	var acc string
+	if action != "search" {
+		acc = strings.ToUpper(strings.TrimSpace(args[2]))
+		if !geoAccession.MatchString(acc) {
+			return fail(2, fmt.Errorf("invalid GEO accession %q (expected GSE, GSM, GPL, or GDS followed by digits)", args[2]))
+		}
+		if action != "download" && len(args) != 3 {
+			return fail(2, fmt.Errorf("unexpected arguments for geo %s; run schades --help", action))
+		}
 	}
 
 	timeout := 30 * time.Second
@@ -80,6 +85,16 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 	var result any
 	var err error
 	switch action {
+	case "search":
+		options, optErr := parseGeoSearch(args[2], args[3:])
+		if optErr != nil {
+			if errors.Is(optErr, flag.ErrHelp) {
+				fmt.Fprintln(out, geoUsage)
+				return 0
+			}
+			return fail(2, optErr)
+		}
+		result, err = client.search(ctx, options)
 	case "view":
 		result, err = client.view(ctx, acc)
 	case "files":

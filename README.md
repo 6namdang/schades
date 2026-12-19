@@ -30,11 +30,13 @@ You can also download the matching executable from [Releases](https://github.com
 ## NCBI GEO
 
 ```sh
+schades geo search "breast cancer" --organism "Homo sapiens" --limit 5
 schades geo view GSE2034
 schades geo files GSE2034
 schades geo download GSE2034 --out data/GSE2034
 ```
 
+- `search` discovers public GEO records by keyword, phrase, or [Entrez query](https://www.ncbi.nlm.nih.gov/geo/info/qqtutorial.html) and returns accessions and brief metadata. It searches Series (`GSE`) by default; `--type` can select `series`, `dataset`, `sample`, `platform`, or `all`. `--limit` is 1–50 (default 20). Pass the returned `next_offset` as `--offset` to fetch the next page. Search matches study metadata, not values inside expression matrices.
 - `view` looks up an exact `GSE` (series), `GSM` (sample), `GPL` (platform), or `GDS` (curated dataset) accession using [NCBI GEO's Entrez interface](https://www.ncbi.nlm.nih.gov/geo/info/geo_paccess.html). It returns the title, available study metadata and sample accessions, and the link to the GEO Accession Viewer.
 - `files` lists the published [GEO downloads](https://www.ncbi.nlm.nih.gov/geo/info/download.html) for that accession, with each filename, file kind, and direct URL. For single-cell studies, look for submitter-provided counts, barcodes, and features in the series or sample supplementary files. Supplementary formats vary by study; not every file is an expression matrix.
 - `download` selects the Series Matrix when there is exactly one. Use `--file NAME` to select an exact filename from `files` when downloading a supplementary file, a curated dataset file, or one of multiple matrices. GEO files are saved in their original format. The default destination is a folder named after the accession. A successful download can replace an older copy of the same file.

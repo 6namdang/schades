@@ -1,0 +1,134 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+type geoSearchOptions struct {
+	query     string
+	entryType string
+	organism  string
+	limit     int
+	offset    int
+}
+
+type geoSearchHit struct {
+	Accession      string `json:"accession"`
+	Type           string `json:"type"`
+	Title          string `json:"title"`
+	Organism       string `json:"organism,omitempty"`
+	ExperimentType string `json:"experiment_type,omitempty"`
+	Published      string `json:"published,omitempty"`
+	SampleCount    *int   `json:"sample_count,omitempty"`
+	Source         string `json:"source_url"`
+}
+
+type geoSearchPage struct {
+	Query      string         `json:"query"`
+	Total      int            `json:"total"`
+	Offset     int            `json:"offset"`
+	NextOffset *int           `json:"next_offset,omitempty"`
+	Results    []geoSearchHit `json:"results"`
+}
+
+func parseGeoSearch(query string, args []string) (geoSearchOptions, error) {
+	flags := flag.NewFlagSet("geo search", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	options := geoSearchOptions{query: strings.TrimSpace(query)}
+	flags.StringVar(&options.organism, "organism", "", "organism name")
+	flags.IntVar(&options.limit, "limit", 20, "maximum results per page")
+	flags.IntVar(&options.offset, "offset", 0, "number of results to skip")
+	kind := flags.String("type", "series", "series, dataset, sample, platform, or all")
+	if err := flags.Parse(args); err != nil {
+		return options, err
+	}
+	if options.query == "" || flags.NArg() != 0 {
+		return options, errors.New("pass a nonempty search query as one argument before the options")
+	}
+	if options.limit < 1 || options.limit > 50 || options.offset < 0 {
+		return options, errors.New("--limit must be 1–50 and --offset must be nonnegative")
+	}
+	options.organism = strings.TrimSpace(options.organism)
+	if strings.ContainsAny(options.organism, "\"[]") {
+		return options, errors.New("--organism takes an organism name, not an Entrez expression")
+	}
+	switch strings.ToLower(*kind) {
+	case "series", "gse":
+		options.entryType = "gse"
+	case "dataset", "gds":
+		options.entryType = "gds"
+	case "sample", "gsm":
+		options.entryType = "gsm"
+	case "platform", "gpl":
+		options.entryType = "gpl"
+	case "all":
+	default:
+		return options, fmt.Errorf("unknown GEO search type %q; choose series, dataset, sample, platform, or all", *kind)
+	}
+	return options, nil
+}
+
+func (c geoClient) search(ctx context.Context, options geoSearchOptions) (geoSearchPage, error) {
+	term := "(" + options.query + ")"
+	if options.entryType != "" {
+		term += " AND " + options.entryType + "[ETYP]"
+	}
+	if options.organism != "" {
+		term += ` AND "` + options.organism + `"[Organism]`
+	}
+	var response struct {
+		Result *struct {
+			Count string   `json:"count"`
+			IDs   []string `json:"idlist"`
+		} `json:"esearchresult"`
+	}
+	err := c.entrez(ctx, "esearch.fcgi", url.Values{
+		"term":     {term},
+		"retmax":   {strconv.Itoa(options.limit)},
+		"retstart": {strconv.Itoa(options.offset)},
+	}, &response)
+	if err != nil {
+		return geoSearchPage{}, err
+	}
+	if response.Result == nil {
+		return geoSearchPage{}, errors.New("NCBI GEO returned no search result")
+	}
+	total, err := strconv.Atoi(response.Result.Count)
+	if err != nil || total < 0 {
+		return geoSearchPage{}, errors.New("NCBI GEO returned an invalid result count")
+	}
+	page := geoSearchPage{Query: options.query, Total: total, Offset: options.offset, Results: []geoSearchHit{}}
+	ids := response.Result.IDs
+	if len(ids) == 0 {
+		return page, nil
+	}
+	rows, err := c.summaries(ctx, ids)
+	if err != nil {
+		return geoSearchPage{}, err
+	}
+	if len(rows) != len(ids) {
+		return geoSearchPage{}, errors.New("NCBI GEO returned an incomplete page of study summaries")
+	}
+	for _, row := range rows {
+		if !geoAccession.MatchString(row.Accession) {
+			return geoSearchPage{}, errors.New("NCBI GEO returned a search hit without a valid accession")
+		}
+		page.Results = append(page.Results, geoSearchHit{
+			Accession: row.Accession, Type: row.Accession[:3], Title: row.Title, Organism: row.Taxon,
+			ExperimentType: row.Experiment, Published: row.Published,
+			SampleCount: geoSampleCount(row.SampleCount), Source: geoViewer + row.Accession,
+		})
+	}
+	if options.offset < total && len(ids) < total-options.offset {
+		next := options.offset + len(ids)
+		page.NextOffset = &next
+	}
+	return page, nil
+}

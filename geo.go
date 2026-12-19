@@ -50,6 +50,20 @@ type geoRecord struct {
 	Source         string      `json:"source_url"`
 }
 
+type geoSummary struct {
+	Accession   string          `json:"accession"`
+	Title       string          `json:"title"`
+	Summary     string          `json:"summary"`
+	Taxon       string          `json:"taxon"`
+	Experiment  string          `json:"gdstype"`
+	Published   string          `json:"pdat"`
+	SampleCount json.RawMessage `json:"n_samples"`
+	Samples     []geoSample     `json:"samples"`
+	PubMedIDs   []string        `json:"pubmedids"`
+	Series      string          `json:"gse"`
+	Platforms   string          `json:"gpl"`
+}
+
 func (c geoClient) view(ctx context.Context, acc string) (geoRecord, error) {
 	var search struct {
 		Result *struct {
@@ -70,33 +84,11 @@ func (c geoClient) view(ctx context.Context, acc string) (geoRecord, error) {
 	if len(search.Result.IDs) == 0 {
 		return geoRecord{}, fmt.Errorf("no public GEO record found for %s", acc)
 	}
-	var summaries struct {
-		Result map[string]json.RawMessage `json:"result"`
-	}
-	if err := c.entrez(ctx, "esummary.fcgi", url.Values{
-		"id": {strings.Join(search.Result.IDs, ",")},
-	}, &summaries); err != nil {
+	summaries, err := c.summaries(ctx, search.Result.IDs)
+	if err != nil {
 		return geoRecord{}, err
 	}
-	for _, id := range search.Result.IDs {
-		var row struct {
-			Accession   string          `json:"accession"`
-			Title       string          `json:"title"`
-			Summary     string          `json:"summary"`
-			Taxon       string          `json:"taxon"`
-			Experiment  string          `json:"gdstype"`
-			Published   string          `json:"pdat"`
-			SampleCount json.RawMessage `json:"n_samples"`
-			Samples     []geoSample     `json:"samples"`
-			PubMedIDs   []string        `json:"pubmedids"`
-			Series      string          `json:"gse"`
-			Platforms   string          `json:"gpl"`
-		}
-		if raw := summaries.Result[id]; raw == nil {
-			continue
-		} else if err := json.Unmarshal(raw, &row); err != nil {
-			return geoRecord{}, fmt.Errorf("invalid NCBI GEO summary: %w", err)
-		}
+	for _, row := range summaries {
 		if row.Accession == acc {
 			return geoRecord{
 				Accession: acc, Type: acc[:3], Title: row.Title, Organism: row.Taxon,
@@ -108,6 +100,28 @@ func (c geoClient) view(ctx context.Context, acc string) (geoRecord, error) {
 		}
 	}
 	return geoRecord{}, fmt.Errorf("NCBI GEO returned no exact record for %s", acc)
+}
+
+func (c geoClient) summaries(ctx context.Context, ids []string) ([]geoSummary, error) {
+	var summaries struct {
+		Result map[string]json.RawMessage `json:"result"`
+	}
+	if err := c.entrez(ctx, "esummary.fcgi", url.Values{
+		"id": {strings.Join(ids, ",")},
+	}, &summaries); err != nil {
+		return nil, err
+	}
+	rows := make([]geoSummary, 0, len(ids))
+	for _, id := range ids {
+		var row geoSummary
+		if raw := summaries.Result[id]; raw == nil {
+			continue
+		} else if err := json.Unmarshal(raw, &row); err != nil {
+			return nil, fmt.Errorf("invalid NCBI GEO summary: %w", err)
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
 }
 
 func geoSampleCount(raw json.RawMessage) *int {

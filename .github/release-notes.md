@@ -23,9 +23,10 @@ You can also download the executable for your platform directly from the assets 
 
 ### Pull NCBI GEO data
 ```sh
+schades geo search "breast cancer" --organism "Homo sapiens" --limit 5
 schades geo view GSE2034
 schades geo files GSE2034
 schades geo download GSE2034 --out data/GSE2034
 ```
 
-Each command returns JSON. Use `--file NAME` to download a specific file listed by `geo files`, including submitter-provided single-cell matrices.
+Each command returns JSON. Use `next_offset` from a search result as `--offset` to fetch the next page. Use `--file NAME` to download a specific file listed by `geo files`, including submitter-provided single-cell matrices.
