@@ -1,5 +1,5 @@
-node_modules/
-*.tgz
+/dist/
+/schades
+/schades.exe
 .env
 .env.*
-npm-debug.log*

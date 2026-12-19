@@ -1,0 +1,22 @@
+Install `schades` with `curl` and your system shell. No package manager, GitHub account, or administrator access is required.
+
+### Ubuntu and macOS
+```sh
+curl -fsSL https://github.com/6namdang/schades-releases/releases/latest/download/install.sh -o install.sh &&
+  sh install.sh && export PATH="$HOME/.local/bin:$PATH" && schades
+```
+
+Add `$HOME/.local/bin` to your shell's `PATH` permanently if it isn't already there.
+
+### Windows PowerShell
+```powershell
+curl.exe -fsSL https://github.com/6namdang/schades-releases/releases/latest/download/install.ps1 -o install.ps1
+if ($LASTEXITCODE -eq 0) {
+    .\install.ps1
+    schades
+}
+```
+
+The installer adds `%LOCALAPPDATA%\schades\bin` to your user `PATH`. If PowerShell's `RemoteSigned` policy flags the downloaded script, review it and run `Unblock-File -LiteralPath .\install.ps1` before retrying.
+
+You can also download the executable for your platform directly from the assets below. `darwin` means macOS; `amd64` means x64.
