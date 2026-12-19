@@ -1,6 +1,6 @@
 # schades
 
-`schades` prints `Hello, world!` and exits.
+`schades` is a standalone CLI for coding agents and people to inspect gene-expression studies and pull files directly from NCBI GEO.
 
 ## Install
 
@@ -26,6 +26,20 @@ if ($LASTEXITCODE -eq 0) {
 The installer adds `%LOCALAPPDATA%\schades\bin` to your user `PATH`. If PowerShell's `RemoteSigned` policy flags the downloaded script, review it and run `Unblock-File -LiteralPath .\install.ps1` before retrying.
 
 You can also download the matching executable from [Releases](https://github.com/6namdang/schades-releases/releases). The `darwin` downloads are for macOS; `amd64` means x64.
+
+## NCBI GEO
+
+```sh
+schades geo view GSE2034
+schades geo files GSE2034
+schades geo download GSE2034 --out data/GSE2034
+```
+
+- `view` looks up an exact `GSE` (series), `GSM` (sample), `GPL` (platform), or `GDS` (curated dataset) accession using [NCBI GEO's Entrez interface](https://www.ncbi.nlm.nih.gov/geo/info/geo_paccess.html). It returns the title, available study metadata and sample accessions, and the link to the GEO Accession Viewer.
+- `files` lists the published [GEO downloads](https://www.ncbi.nlm.nih.gov/geo/info/download.html) for that accession, with each filename, file kind, and direct URL. For single-cell studies, look for submitter-provided counts, barcodes, and features in the series or sample supplementary files. Supplementary formats vary by study; not every file is an expression matrix.
+- `download` selects the Series Matrix when there is exactly one. Use `--file NAME` to select an exact filename from `files` when downloading a supplementary file, a curated dataset file, or one of multiple matrices. GEO files are saved in their original format. The default destination is a folder named after the accession. A successful download can replace an older copy of the same file.
+
+Each command writes one JSON object to stdout. Download results include `path` and `bytes`; errors go to stderr with a nonzero exit status. No login is needed for public records. Optional `NCBI_EMAIL` and `NCBI_API_KEY` environment variables are forwarded to NCBI only for metadata lookups. Run `schades --help` for command syntax.
 
 ## Development and releases
 

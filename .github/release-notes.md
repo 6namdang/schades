@@ -20,3 +20,12 @@ if ($LASTEXITCODE -eq 0) {
 The installer adds `%LOCALAPPDATA%\schades\bin` to your user `PATH`. If PowerShell's `RemoteSigned` policy flags the downloaded script, review it and run `Unblock-File -LiteralPath .\install.ps1` before retrying.
 
 You can also download the executable for your platform directly from the assets below. `darwin` means macOS; `amd64` means x64.
+
+### Pull NCBI GEO data
+```sh
+schades geo view GSE2034
+schades geo files GSE2034
+schades geo download GSE2034 --out data/GSE2034
+```
+
+Each command returns JSON. Use `--file NAME` to download a specific file listed by `geo files`, including submitter-provided single-cell matrices.

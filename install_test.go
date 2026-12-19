@@ -77,7 +77,14 @@ func TestInstallAndRun(t *testing.T) {
 	t.Run("install and reinstall", func(t *testing.T) {
 		home, installed := installation(t)
 		install(t, home)
-		assertGreeting(t, installed)
+		initial, err := os.ReadFile(installed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := os.ReadFile(binary)
+		if err != nil || !bytes.Equal(initial, want) {
+			t.Fatalf("first install did not write the release binary: %v", err)
+		}
 		if err := os.WriteFile(installed, []byte("old binary"), 0755); err != nil {
 			t.Fatalf("simulate an older installation: %v", err)
 		}
