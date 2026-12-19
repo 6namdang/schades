@@ -2,17 +2,18 @@
 
 `schades` is a standalone CLI for coding agents and people to search PubMed, inspect gene-expression studies, and pull files directly from NCBI GEO.
 
-## Install
+# Install
 
-You need only `curl` and your system shell. No package manager, GitHub account, or administrator access is required.
 
-### Ubuntu and macOS
+## Ubuntu and macOS
+
+
 ```sh
 curl -fsSL https://github.com/6namdang/schades-releases/releases/latest/download/install.sh -o install.sh &&
   sh install.sh && export PATH="$HOME/.local/bin:$PATH" && schades
 ```
 
-Add `$HOME/.local/bin` to your shell's `PATH` permanently if it isn't already there.
+[You can add `$HOME/.local/bin` to your shell's `PATH` permanently if it isn't already there.]
 
 ### Windows PowerShell
 ```powershell
@@ -23,9 +24,11 @@ if ($LASTEXITCODE -eq 0) {
 }
 ```
 
-The installer adds `%LOCALAPPDATA%\schades\bin` to your user `PATH`. If PowerShell's `RemoteSigned` policy flags the downloaded script, review it and run `Unblock-File -LiteralPath .\install.ps1` before retrying.
+The installer adds `%LOCALAPPDATA%\schades\bin` to your user `PATH`. 
 
-You can also download the matching executable from [Releases](https://github.com/6namdang/schades-releases/releases). The `darwin` downloads are for macOS; `amd64` means x64.
+[If PowerShell's `RemoteSigned` policy flags the downloaded script, run `Unblock-File -LiteralPath .\install.ps1`]
+
+You can also download the matching executable from [Releases](https://github.com/6namdang/schades-releases/releases).
 
 ## NCBI PubMed
 
