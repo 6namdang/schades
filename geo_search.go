@@ -9,14 +9,16 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type geoSearchOptions struct {
-	query     string
-	entryType string
-	organism  string
-	limit     int
-	offset    int
+	query        string
+	entryType    string
+	organism     string
+	limit        int
+	offset       int
+	includeFiles bool
 }
 
 type geoSearchHit struct {
@@ -28,6 +30,7 @@ type geoSearchHit struct {
 	Published      string `json:"published,omitempty"`
 	SampleCount    *int   `json:"sample_count,omitempty"`
 	Source         string `json:"source_url"`
+	geoFileInventory
 }
 
 type geoSearchPage struct {
@@ -45,6 +48,7 @@ func parseGeoSearch(query string, args []string) (geoSearchOptions, error) {
 	flags.StringVar(&options.organism, "organism", "", "organism name")
 	flags.IntVar(&options.limit, "limit", 20, "maximum results per page")
 	flags.IntVar(&options.offset, "offset", 0, "number of results to skip")
+	flags.BoolVar(&options.includeFiles, "include-files", false, "include listed files and download URLs")
 	kind := flags.String("type", "series", "series, dataset, sample, platform, or all")
 	if err := flags.Parse(args); err != nil {
 		return options, err
@@ -130,5 +134,22 @@ func (c geoClient) search(ctx context.Context, options geoSearchOptions) (geoSea
 		next := options.offset + len(ids)
 		page.NextOffset = &next
 	}
+	if options.includeFiles {
+		c.addSearchFileInventories(ctx, page.Results)
+	}
 	return page, nil
+}
+
+func (c geoClient) addSearchFileInventories(ctx context.Context, hits []geoSearchHit) {
+	// Bound simultaneous FTP requests and fill in place to preserve search order.
+	workers := min(4, len(hits))
+	var wg sync.WaitGroup
+	for worker := range workers {
+		wg.Go(func() {
+			for i := worker; i < len(hits); i += workers {
+				hits[i].geoFileInventory = c.fileInventory(ctx, hits[i].Accession)
+			}
+		})
+	}
+	wg.Wait()
 }

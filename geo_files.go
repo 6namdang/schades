@@ -27,6 +27,19 @@ type geoFiles struct {
 	Files     []geoFile `json:"files"`
 }
 
+type geoFileInventory struct {
+	Files      []geoFile `json:"files,omitzero"`
+	FilesError string    `json:"files_error,omitempty"`
+}
+
+func (c geoClient) fileInventory(ctx context.Context, acc string) geoFileInventory {
+	list, err := c.files(ctx, acc)
+	if err != nil {
+		return geoFileInventory{FilesError: err.Error()}
+	}
+	return geoFileInventory{Files: list.Files}
+}
+
 func (list geoFiles) exact(name string) (geoFile, error) {
 	var match geoFile
 	for _, file := range list.Files {

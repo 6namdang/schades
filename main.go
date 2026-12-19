@@ -15,17 +15,21 @@ import (
 )
 
 const geoUsage = `Usage:
-  schades geo search QUERY [--organism NAME] [--type TYPE] [--limit N] [--offset N]
-  schades geo view ACCESSION [--details]
+  schades geo search QUERY [--organism NAME] [--type TYPE] [--limit N] [--offset N] [--include-files]
+  schades geo view ACCESSION [--details] [--include-files]
   schades geo files ACCESSION [--file NAME]
   schades geo download ACCESSION [--file NAME ... | --all] [--out DIR]
 
 Accessions: GSE (series), GSM (sample), GPL (platform), GDS (curated dataset).
 Search defaults to Series records. Types: series, dataset, sample, platform, all.
 View --details adds submitted metadata and citations for a GEO Series (GSE).
+Use --include-files for exact names, kinds, and URLs in the same JSON response
+(files_error means that file lookup failed). This does not download the files.
 Download the only Series Matrix by default, select exact names with --file,
 or use --all for all GEO files listed for that accession.
-Commands write JSON to stdout and errors to stderr.`
+Commands write JSON to stdout and errors to stderr.
+
+Example: schades geo search "adult midgut single cell atlas" --limit 3 --include-files`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -100,6 +104,7 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 		flags := flag.NewFlagSet("geo view", flag.ContinueOnError)
 		flags.SetOutput(io.Discard)
 		details := flags.Bool("details", false, "include Series SOFT metadata and citations")
+		includeFiles := flags.Bool("include-files", false, "include listed files and download URLs")
 		if err := flags.Parse(args[3:]); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				fmt.Fprintln(out, geoUsage)
@@ -108,16 +113,21 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 			return fail(2, err)
 		}
 		if flags.NArg() != 0 {
-			return fail(2, errors.New("expected only --details after the accession"))
+			return fail(2, errors.New("expected --details or --include-files after the accession"))
 		}
+		var record geoRecord
 		if *details {
 			if !strings.HasPrefix(acc, "GSE") {
 				return fail(2, errors.New("--details requires a GEO Series (GSE) accession"))
 			}
-			result, err = client.viewSeriesDetails(ctx, acc)
+			record, err = client.viewSeriesDetails(ctx, acc)
 		} else {
-			result, err = client.view(ctx, acc)
+			record, err = client.view(ctx, acc)
 		}
+		if err == nil && *includeFiles {
+			record.geoFileInventory = client.fileInventory(ctx, acc)
+		}
+		result = record
 	case "files":
 		flags := flag.NewFlagSet("geo files", flag.ContinueOnError)
 		flags.SetOutput(io.Discard)

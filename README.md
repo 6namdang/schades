@@ -43,6 +43,17 @@ schades geo download GSE2034 --out data/GSE2034
 
 Each command writes one JSON object to stdout. Single-file downloads report `path` and `bytes`; batches report a `downloads` array. If a batch fails, it exits nonzero and keeps the files already completed. No login is needed for public records. Optional `NCBI_EMAIL` and `NCBI_API_KEY` environment variables are forwarded to NCBI only for metadata lookups. Run `schades --help` for command syntax.
 
+### One-call discovery for agents
+
+Use `--include-files` on `search` to get study metadata, exact filenames, file kinds, and direct URLs in one JSON response. If the accession is already known, use the same flag on `view`:
+
+```sh
+schades geo search "adult midgut single cell atlas" --organism "Drosophila melanogaster" --limit 3 --include-files
+schades geo view GSE120537 --include-files
+```
+
+Look under `results[].files` for search, or top-level `files` for view. `files: []` means no public files were listed; `files_error` means the file lookup failed but the study metadata was returned. Use a small `--limit` to keep searches quick: each result needs its own file lookup. This flag returns links without transferring files or guessing which ones are counts. To save files locally, pass their exact names to `geo download --file NAME`, repeating `--file` for each one.
+
 Single-cell example: GEO Series `GSE138266` has 22 samples, a Series Matrix, and a supplementary archive. To avoid downloading the full archive, choose any sample accession from the view and list or download just its files:
 
 ```sh

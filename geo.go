@@ -49,6 +49,7 @@ type geoRecord struct {
 	Platforms      []string          `json:"platform_accessions,omitempty"`
 	Source         string            `json:"source_url"`
 	Details        *geoSeriesDetails `json:"details,omitempty"`
+	geoFileInventory
 }
 
 type geoSummary struct {

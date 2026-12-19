@@ -23,11 +23,14 @@ You can also download the executable for your platform directly from the assets 
 
 ### Pull NCBI GEO data
 ```sh
+schades geo search "adult midgut single cell atlas" --limit 3 --include-files
 schades geo search "breast cancer" --organism "Homo sapiens" --limit 5
 schades geo view GSE2034
 schades geo files GSE2034
 schades geo download GSE2034 --out data/GSE2034
 ```
+
+New in v0.7.0: add `--include-files` to `geo search` or `geo view` to get study metadata, exact filenames, and direct URLs in one JSON response. A file lookup failure is reported as `files_error` without dropping the study. Use `geo download` to save files locally.
 
 Each command returns JSON. Use `next_offset` from a search result as `--offset` to fetch the next page. Use `--file NAME` to download a specific file listed by `geo files`, including submitter-provided single-cell matrices.
 
