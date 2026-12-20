@@ -30,6 +30,25 @@ The installer adds `%LOCALAPPDATA%\schades\bin` to your user `PATH`.
 
 You can also download the matching executable from [Releases](https://github.com/6namdang/schades-releases/releases).
 
+## Query fields for agents
+
+The agent extracts species, tissue, stage, and sex, then asks Schades to check them:
+
+```sh
+schades query --species "Drosophila melanogaster" --tissue midgut --stage adult --sex female --assay "single cell"
+```
+
+`query` returns `ready: true` only when species and tissue are present and the species resolves in NCBI Taxonomy. Missing stage or sex produces a warning and `unknown` is allowed. Mixtures such as `--sex "male,female"` are preserved. Conflicting repeated values are rejected.
+
+Then search with the same fields:
+
+```sh
+schades geo search "single cell" --species "Drosophila melanogaster" --tissue midgut --stage adult --sex female --include-files
+schades pubmed search --keyword "single cell" --species "Drosophila melanogaster" --tissue midgut --stage adult --sex female
+```
+
+If that full combination returns zero matches, Schades drops sex, then stage, then tissue, and reports `matched_with` and `relaxed`. If nothing matches, it returns an empty result. The agent should still confirm organism, tissue, age, and sex with `schades geo view ACCESSION --details`.
+
 ## NCBI PubMed
 
 ```sh

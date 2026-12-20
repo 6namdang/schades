@@ -25,6 +25,7 @@ type pubmedSearchOptions struct {
 	abstract, journal, affiliation, mesh string
 	doi, year                            string
 	limit, offset                        int
+	fields                               sampleFields
 }
 
 type pubmedDataset struct {
@@ -46,11 +47,14 @@ type pubmedPaper struct {
 }
 
 type pubmedSearchPage struct {
-	Query      pubmedSearchOptions `json:"query"`
-	Total      int                 `json:"total"`
-	Offset     int                 `json:"offset"`
-	NextOffset *int                `json:"next_offset,omitempty"`
-	Results    []pubmedPaper       `json:"results"`
+	Query       pubmedSearchOptions `json:"query"`
+	Total       int                 `json:"total"`
+	Offset      int                 `json:"offset"`
+	NextOffset  *int                `json:"next_offset,omitempty"`
+	MatchedWith []string            `json:"matched_with,omitempty"`
+	Relaxed     []string            `json:"relaxed,omitempty"`
+	Warnings    []string            `json:"warnings,omitempty"`
+	Results     []pubmedPaper       `json:"results"`
 }
 
 func (o pubmedSearchOptions) MarshalJSON() ([]byte, error) {
@@ -59,6 +63,9 @@ func (o pubmedSearchOptions) MarshalJSON() ([]byte, error) {
 		"name": o.name, "title": o.title, "keyword": o.keyword, "pmid": o.pmid,
 		"abstract": o.abstract, "journal": o.journal, "affiliation": o.affiliation,
 		"mesh": o.mesh, "doi": o.doi, "year": o.year,
+		"species": o.fields.species, "tissue": o.fields.tissue, "stage": o.fields.stage,
+		"sex": o.fields.sex, "disease": o.fields.disease, "perturbation": o.fields.perturbation,
+		"assay": o.fields.assay,
 	} {
 		if value != "" {
 			query[key] = value
@@ -83,6 +90,7 @@ func parsePubMedSearch(args []string) (pubmedSearchOptions, error) {
 	flags.StringVar(&options.year, "year", "", "publication year")
 	flags.IntVar(&options.limit, "limit", 10, "maximum results per page")
 	flags.IntVar(&options.offset, "offset", 0, "number of results to skip")
+	addSampleFlags(flags, &options.fields, map[string]string{})
 	if err := flags.Parse(args); err != nil {
 		return options, err
 	}
@@ -100,8 +108,11 @@ func parsePubMedSearch(args []string) (pubmedSearchOptions, error) {
 	}
 	if options.name == "" && options.title == "" && options.keyword == "" && options.pmid == "" &&
 		options.abstract == "" && options.journal == "" && options.affiliation == "" &&
-		options.mesh == "" && options.doi == "" && options.year == "" {
+		options.mesh == "" && options.doi == "" && options.year == "" && !options.fields.used() && options.fields.species == "" {
 		return options, errors.New("provide at least one PubMed search flag, such as --name, --title, --keyword, or --pmid")
+	}
+	if err := options.fields.requireReady(); err != nil {
+		return options, err
 	}
 	if options.pmid != "" && !pubmedID.MatchString(options.pmid) {
 		return options, fmt.Errorf("invalid PubMed ID %q", options.pmid)
@@ -143,7 +154,45 @@ func (o pubmedSearchOptions) term() string {
 	return strings.Join(parts, " AND ")
 }
 
+func (o pubmedSearchOptions) termWith(filters []fieldFilter) string {
+	term := o.term()
+	for _, filter := range filters {
+		part := pubmedFieldTerm(filter)
+		if term == "" {
+			term = part
+		} else {
+			term += " AND " + part
+		}
+	}
+	return term
+}
+
 func (c geoClient) searchPubMed(ctx context.Context, options pubmedSearchOptions) (pubmedSearchPage, error) {
+	filters := options.fields.filters()
+	steps := [][]fieldFilter{filters}
+	if options.fields.used() {
+		steps = relaxFilters(filters)
+	}
+	var page pubmedSearchPage
+	var err error
+	for i, step := range steps {
+		page, err = c.searchPubMedOnce(ctx, options, step)
+		if err != nil {
+			return pubmedSearchPage{}, err
+		}
+		if page.Total > 0 || i == len(steps)-1 {
+			if options.fields.used() {
+				page.MatchedWith = filterNames(step)
+				page.Relaxed = droppedNames(filters, step)
+				page.Warnings = options.fields.warnings()
+			}
+			return page, nil
+		}
+	}
+	return page, nil
+}
+
+func (c geoClient) searchPubMedOnce(ctx context.Context, options pubmedSearchOptions, filters []fieldFilter) (pubmedSearchPage, error) {
 	var response struct {
 		Result *struct {
 			Count string   `json:"count"`
@@ -152,7 +201,7 @@ func (c geoClient) searchPubMed(ctx context.Context, options pubmedSearchOptions
 	}
 	err := c.entrez(ctx, "esearch.fcgi", url.Values{
 		"db":       {"pubmed"},
-		"term":     {options.term()},
+		"term":     {options.termWith(filters)},
 		"retmax":   {strconv.Itoa(options.limit)},
 		"retstart": {strconv.Itoa(options.offset)},
 	}, &response)

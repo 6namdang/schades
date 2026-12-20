@@ -21,6 +21,14 @@ The installer adds `%LOCALAPPDATA%\schades\bin` to your user `PATH`. If PowerShe
 
 You can also download the executable for your platform directly from the assets below. `darwin` means macOS; `amd64` means x64.
 
+### Check extracted sample fields
+```sh
+schades query --species "Drosophila melanogaster" --tissue midgut --stage adult --sex female
+schades geo search "single cell" --species "Drosophila melanogaster" --tissue midgut --stage adult --sex female --include-files
+```
+
+New in v0.9.0: `query` checks agent-extracted species, tissue, stage, and sex. GEO and PubMed search accept the same fields. If the full combination returns zero matches, search drops sex, then stage, then tissue, and reports what it used.
+
 ### Search NCBI PubMed
 ```sh
 schades pubmed search --name "Claire Hu" --limit 10

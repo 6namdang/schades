@@ -19,6 +19,7 @@ type geoSearchOptions struct {
 	limit        int
 	offset       int
 	includeFiles bool
+	fields       sampleFields
 }
 
 type geoSearchHit struct {
@@ -34,11 +35,14 @@ type geoSearchHit struct {
 }
 
 type geoSearchPage struct {
-	Query      string         `json:"query"`
-	Total      int            `json:"total"`
-	Offset     int            `json:"offset"`
-	NextOffset *int           `json:"next_offset,omitempty"`
-	Results    []geoSearchHit `json:"results"`
+	Query       string         `json:"query"`
+	Total       int            `json:"total"`
+	Offset      int            `json:"offset"`
+	NextOffset  *int           `json:"next_offset,omitempty"`
+	MatchedWith []string       `json:"matched_with,omitempty"`
+	Relaxed     []string       `json:"relaxed,omitempty"`
+	Warnings    []string       `json:"warnings,omitempty"`
+	Results     []geoSearchHit `json:"results"`
 }
 
 func parseGeoSearch(query string, args []string) (geoSearchOptions, error) {
@@ -50,6 +54,7 @@ func parseGeoSearch(query string, args []string) (geoSearchOptions, error) {
 	flags.IntVar(&options.offset, "offset", 0, "number of results to skip")
 	flags.BoolVar(&options.includeFiles, "include-files", false, "include listed files and download URLs")
 	kind := flags.String("type", "series", "series, dataset, sample, platform, or all")
+	addSampleFlags(flags, &options.fields, map[string]string{})
 	if err := flags.Parse(args); err != nil {
 		return options, err
 	}
@@ -62,6 +67,17 @@ func parseGeoSearch(query string, args []string) (geoSearchOptions, error) {
 	options.organism = strings.TrimSpace(options.organism)
 	if strings.ContainsAny(options.organism, "\"[]") {
 		return options, errors.New("--organism takes an organism name, not an Entrez expression")
+	}
+	if options.fields.species != "" {
+		if options.organism != "" && !strings.EqualFold(options.organism, options.fields.species) {
+			return options, errors.New("--organism and --species must match when both are set")
+		}
+		options.organism = options.fields.species
+	} else if options.organism != "" {
+		options.fields.species = options.organism
+	}
+	if err := options.fields.requireReady(); err != nil {
+		return options, err
 	}
 	switch strings.ToLower(*kind) {
 	case "series", "gse":
@@ -80,12 +96,40 @@ func parseGeoSearch(query string, args []string) (geoSearchOptions, error) {
 }
 
 func (c geoClient) search(ctx context.Context, options geoSearchOptions) (geoSearchPage, error) {
+	filters := options.fields.filters()
+	if options.organism != "" && options.fields.species == "" {
+		filters = append([]fieldFilter{{name: "species", value: options.organism}}, filters...)
+	}
+	steps := [][]fieldFilter{filters}
+	if options.fields.used() {
+		steps = relaxFilters(filters)
+	}
+	var page geoSearchPage
+	var err error
+	for i, step := range steps {
+		page, err = c.searchGEO(ctx, options, step)
+		if err != nil {
+			return geoSearchPage{}, err
+		}
+		if page.Total > 0 || i == len(steps)-1 {
+			if options.fields.used() {
+				page.MatchedWith = filterNames(step)
+				page.Relaxed = droppedNames(filters, step)
+				page.Warnings = options.fields.warnings()
+			}
+			return page, nil
+		}
+	}
+	return page, nil
+}
+
+func (c geoClient) searchGEO(ctx context.Context, options geoSearchOptions, filters []fieldFilter) (geoSearchPage, error) {
 	term := "(" + options.query + ")"
 	if options.entryType != "" {
 		term += " AND " + options.entryType + "[ETYP]"
 	}
-	if options.organism != "" {
-		term += ` AND "` + options.organism + `"[Organism]`
+	for _, filter := range filters {
+		term += " AND " + geoFieldTerm(filter)
 	}
 	var response struct {
 		Result *struct {

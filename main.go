@@ -22,6 +22,10 @@ const geoUsage = `Usage:
   schades pubmed search [--name NAME] [--title TEXT] [--keyword TEXT] [--pmid ID]
                         [--abstract TEXT] [--journal NAME] [--affiliation TEXT]
                         [--mesh TERM] [--doi DOI] [--year YEAR] [--limit N] [--offset N]
+                        [--species NAME] [--tissue NAME] [--stage TEXT] [--sex TEXT]
+                        [--disease TEXT] [--perturbation TEXT] [--assay TEXT]
+  schades query [--species NAME] [--tissue NAME] [--stage TEXT] [--sex TEXT]
+                [--disease TEXT] [--perturbation TEXT] [--assay TEXT]
 
 Accessions: GSE (series), GSM (sample), GPL (platform), GDS (curated dataset).
 Search defaults to Series records. Types: series, dataset, sample, platform, all.
@@ -32,9 +36,12 @@ Download the only Series Matrix by default, select exact names with --file,
 or use --all for all GEO files listed for that accession.
 PubMed search returns complete papers: abstract, authors, journal, date,
 linked GEO accessions, and file lists. Combine flags to narrow a search.
+query checks extracted species, tissue, stage, and sex before search.
+Structured search requires species and tissue. If a full field set returns
+zero matches, search drops sex, then stage, then tissue, and reports that.
 Commands write JSON to stdout and errors to stderr.
 
-Example: schades pubmed search --name "Claire Hu" --limit 10`
+Example: schades query --species "Drosophila melanogaster" --tissue midgut --stage adult --sex female`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -67,9 +74,13 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 	}
 	isHelp := func(arg string) bool { return arg == "-h" || arg == "--help" || arg == "help" }
 	if isHelp(args[0]) || ((args[0] == "geo" || args[0] == "pubmed") && (len(args) == 1 || isHelp(args[1]))) ||
+		(args[0] == "query" && (len(args) == 1 || isHelp(args[1]))) ||
 		(len(args) == 3 && (args[0] == "geo" || args[0] == "pubmed") && (args[2] == "-h" || args[2] == "--help")) {
 		fmt.Fprintln(out, geoUsage)
 		return 0
+	}
+	if args[0] == "query" {
+		return runQuery(ctx, args[1:], out, stderr, client, fail)
 	}
 	if args[0] == "pubmed" {
 		return runPubMed(ctx, args[1:], out, stderr, client, fail)
@@ -187,6 +198,27 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 	default:
 		return fail(2, fmt.Errorf("unknown GEO command %q; run schades --help", action))
 	}
+	if err != nil {
+		return fail(1, err)
+	}
+	if err := json.NewEncoder(out).Encode(result); err != nil {
+		return fail(1, err)
+	}
+	return 0
+}
+
+func runQuery(ctx context.Context, args []string, out, stderr io.Writer, client geoClient, fail func(int, error) int) int {
+	fields, err := parseQuery(args)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintln(out, geoUsage)
+			return 0
+		}
+		return fail(2, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	result, err := client.checkQuery(ctx, fields)
 	if err != nil {
 		return fail(1, err)
 	}
