@@ -26,6 +26,7 @@ const geoUsage = `Usage:
                         [--disease TEXT] [--perturbation TEXT] [--assay TEXT]
   schades query [--species NAME] [--tissue NAME] [--stage TEXT] [--sex TEXT]
                 [--disease TEXT] [--perturbation TEXT] [--assay TEXT]
+  schades pubmed body --pmid ID
 
 Accessions: GSE (series), GSM (sample), GPL (platform), GDS (curated dataset).
 Search defaults to Series records. Types: series, dataset, sample, platform, all.
@@ -36,6 +37,7 @@ Download the only Series Matrix by default, select exact names with --file,
 or use --all for all GEO files listed for that accession.
 PubMed search returns complete papers: abstract, authors, journal, date,
 linked GEO accessions, and file lists. Combine flags to narrow a search.
+pubmed body returns the public full text for one PMID when PMC provides it.
 query checks extracted species, tissue, stage, and sex before search.
 Structured search requires species and tissue. If a full field set returns
 zero matches, search drops sex, then stage, then tissue, and reports that.
@@ -56,6 +58,7 @@ func main() {
 		http:   client,
 		eutils: "https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
 		ftp:    "https://ftp.ncbi.nlm.nih.gov/geo",
+		pmc:    "https://pmc.ncbi.nlm.nih.gov",
 		email:  os.Getenv("NCBI_EMAIL"),
 		apiKey: os.Getenv("NCBI_API_KEY"),
 	})
@@ -228,9 +231,39 @@ func runQuery(ctx context.Context, args []string, out, stderr io.Writer, client 
 	return 0
 }
 
+func runPubMedBody(ctx context.Context, args []string, out, stderr io.Writer, client geoClient, fail func(int, error) int) int {
+	flags := flag.NewFlagSet("pubmed body", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	pmid := flags.String("pmid", "", "PubMed ID")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintln(out, geoUsage)
+			return 0
+		}
+		return fail(2, err)
+	}
+	id := strings.TrimSpace(*pmid)
+	if flags.NArg() != 0 || !pubmedID.MatchString(id) {
+		return fail(2, fmt.Errorf("invalid PubMed ID %q", *pmid))
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	result, err := client.pubmedBody(ctx, id)
+	if err != nil {
+		return fail(1, err)
+	}
+	if err := json.NewEncoder(out).Encode(result); err != nil {
+		return fail(1, err)
+	}
+	return 0
+}
+
 func runPubMed(ctx context.Context, args []string, out, stderr io.Writer, client geoClient, fail func(int, error) int) int {
-	if len(args) == 0 || args[0] != "search" {
-		return fail(2, errors.New("expected pubmed search; run schades --help"))
+	if len(args) == 0 || (args[0] != "search" && args[0] != "body") {
+		return fail(2, errors.New("expected pubmed search or pubmed body; run schades --help"))
+	}
+	if args[0] == "body" {
+		return runPubMedBody(ctx, args[1:], out, stderr, client, fail)
 	}
 	options, err := parsePubMedSearch(args[1:])
 	if err != nil {

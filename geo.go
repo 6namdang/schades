@@ -25,6 +25,7 @@ type geoClient struct {
 	http   *http.Client
 	eutils string
 	ftp    string
+	pmc    string
 	email  string
 	apiKey string
 }

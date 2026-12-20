@@ -29,6 +29,13 @@ schades geo search "single cell" --species "Drosophila melanogaster" --tissue mi
 
 New in v0.9.0: `query` checks agent-extracted species, tissue, stage, and sex. GEO and PubMed search accept the same fields. If the full combination returns zero matches, search drops sex, then stage, then tissue, and reports what it used.
 
+### Read a paper body
+```sh
+schades pubmed body --pmid 31915294
+```
+
+New in v0.10.0: `pubmed body` returns the public full text for one PMID. The abstract alone is not treated as the paper body.
+
 ### Search NCBI PubMed
 ```sh
 schades pubmed search --name "Claire Hu" --limit 10

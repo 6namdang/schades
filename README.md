@@ -49,6 +49,14 @@ schades pubmed search --keyword "single cell" --species "Drosophila melanogaster
 
 If that full combination returns zero matches, Schades drops sex, then stage, then tissue, and reports `matched_with` and `relaxed`. If nothing matches, it returns an empty result. The agent should still confirm organism, tissue, age, and sex with `schades geo view ACCESSION --details`.
 
+## Paper body
+
+```sh
+schades pubmed body --pmid 31915294
+```
+
+`pubmed body` returns the public full text for one PubMed ID. It uses PMC XML when the body is available, and the public PMC page when the publisher withholds XML full text. If no public body exists, `available` is false and `body_error` says why. This command does not fetch supplements or extract marker genes.
+
 ## NCBI PubMed
 
 ```sh
