@@ -65,7 +65,9 @@ schades pubmed search --pmid 31915294
 schades pubmed search --name "Claire Hu" --affiliation Harvard --limit 10
 ```
 
-`pubmed search` looks up papers by author name, title, keyword, PubMed ID, abstract, journal, affiliation, MeSH term, DOI, or year. Combine flags to narrow the search. Each result is a complete paper record: abstract, authors, journal, publication date, DOI, linked GEO accessions, and the files listed for those accessions. `--limit` is 1–50 (default 10). Pass the returned `next_offset` as `--offset` to fetch the next page. A paper with no GEO deposit still returns its publication details and an empty `datasets` array. This command does not download files; use `geo download` after choosing an accession and filename.
+`pubmed search` looks up papers by author name, title, keyword, PubMed ID, abstract, journal, affiliation, MeSH term, DOI, or year. Combine flags to narrow the search. A multi-paper result includes the abstract, authors, journal, publication date, DOI, linked GEO accessions, and file URLs. `--limit` is 1–50 (default 10). Pass the returned `next_offset` as `--offset` to fetch the next page.
+
+`pubmed search --pmid` is the one-paper lookup. It also returns the paper body, GEO sample details, and the contents of small metadata files such as metadata tables, the codebook, Series Matrix, and SOFT. Large data files such as count matrices stay as URLs. Nothing is saved to disk. A paper with no GEO deposit still returns its publication details and an empty `datasets` array.
 
 ## NCBI GEO
 

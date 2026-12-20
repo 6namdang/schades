@@ -35,8 +35,9 @@ Use --include-files for exact names, kinds, and URLs in the same JSON response
 (files_error means that file lookup failed). This does not download the files.
 Download the only Series Matrix by default, select exact names with --file,
 or use --all for all GEO files listed for that accession.
-PubMed search returns complete papers: abstract, authors, journal, date,
-linked GEO accessions, and file lists. Combine flags to narrow a search.
+PubMed search returns abstract, authors, journal, date, linked GEO
+accessions, and file lists. pubmed search --pmid also returns the paper
+body, GEO sample details, and small metadata file contents.
 pubmed body returns the public full text for one PMID when PMC provides it.
 query checks extracted species, tissue, stage, and sex before search.
 Structured search requires species and tissue. If a full field set returns

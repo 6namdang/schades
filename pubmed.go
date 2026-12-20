@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -15,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 )
 
@@ -28,22 +31,33 @@ type pubmedSearchOptions struct {
 	fields                               sampleFields
 }
 
+type pubmedDatasetFile struct {
+	geoFile
+	Content      string `json:"content,omitempty"`
+	ContentError string `json:"content_error,omitempty"`
+}
+
 type pubmedDataset struct {
-	Accession string `json:"accession"`
-	Title     string `json:"title,omitempty"`
-	geoFileInventory
+	Accession  string              `json:"accession"`
+	Title      string              `json:"title,omitempty"`
+	Details    *geoSeriesDetails   `json:"details,omitempty"`
+	Files      []pubmedDatasetFile `json:"files,omitempty"`
+	FilesError string              `json:"files_error,omitempty"`
 }
 
 type pubmedPaper struct {
-	PMID      string          `json:"pmid"`
-	Title     string          `json:"title"`
-	Abstract  string          `json:"abstract,omitempty"`
-	Authors   []string        `json:"authors"`
-	Journal   string          `json:"journal,omitempty"`
-	Published string          `json:"published,omitempty"`
-	DOI       string          `json:"doi,omitempty"`
-	Source    string          `json:"source_url"`
-	Datasets  []pubmedDataset `json:"datasets"`
+	PMID       string          `json:"pmid"`
+	Title      string          `json:"title"`
+	Abstract   string          `json:"abstract,omitempty"`
+	Authors    []string        `json:"authors"`
+	Journal    string          `json:"journal,omitempty"`
+	Published  string          `json:"published,omitempty"`
+	DOI        string          `json:"doi,omitempty"`
+	Source     string          `json:"source_url"`
+	Body       string          `json:"body,omitempty"`
+	BodySource string          `json:"body_source,omitempty"`
+	BodyError  string          `json:"body_error,omitempty"`
+	Datasets   []pubmedDataset `json:"datasets"`
 }
 
 type pubmedSearchPage struct {
@@ -185,6 +199,11 @@ func (c geoClient) searchPubMed(ctx context.Context, options pubmedSearchOptions
 				page.MatchedWith = filterNames(step)
 				page.Relaxed = droppedNames(filters, step)
 				page.Warnings = options.fields.warnings()
+			}
+			if options.pmid != "" && len(page.Results) == 1 {
+				if err := c.enrichPMIDLookup(ctx, &page.Results[0]); err != nil {
+					return pubmedSearchPage{}, err
+				}
 			}
 			return page, nil
 		}
@@ -366,6 +385,83 @@ func (c geoClient) pubmedGEOLinks(ctx context.Context, ids []string) (map[string
 	return links, nil
 }
 
+const pubmedMetadataLimit = 16 << 20
+
+func smallMetadataFile(file geoFile) bool {
+	name := strings.ToLower(file.Name)
+	if strings.Contains(name, "counts") || strings.HasSuffix(name, ".tar") || strings.Contains(name, "matrix.mtx") {
+		return false
+	}
+	switch file.Kind {
+	case "series-matrix", "family-soft":
+		return true
+	}
+	return strings.Contains(name, "metadata") || strings.Contains(name, "codebook") || strings.Contains(name, "code-book")
+}
+
+func (c geoClient) enrichPMIDLookup(ctx context.Context, paper *pubmedPaper) error {
+	body, err := c.pubmedBody(ctx, paper.PMID)
+	if err != nil {
+		paper.BodyError = err.Error()
+	} else {
+		paper.Body, paper.BodySource, paper.BodyError = body.Body, body.BodySource, body.BodyError
+	}
+	for i := range paper.Datasets {
+		ds := &paper.Datasets[i]
+		if strings.HasPrefix(ds.Accession, "GSE") {
+			record, err := c.viewSeriesDetails(ctx, ds.Accession)
+			if err != nil {
+				ds.FilesError = err.Error()
+			} else {
+				ds.Details = record.Details
+			}
+		}
+		for j := range ds.Files {
+			if !smallMetadataFile(ds.Files[j].geoFile) {
+				continue
+			}
+			content, err := c.readMetadataFile(ctx, ds.Files[j].geoFile)
+			if err != nil {
+				ds.Files[j].ContentError = err.Error()
+				continue
+			}
+			ds.Files[j].Content = content
+		}
+	}
+	return nil
+}
+
+func (c geoClient) readMetadataFile(ctx context.Context, file geoFile) (string, error) {
+	res, err := c.get(ctx, file.URL)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("read %s: GEO returned HTTP %d", file.Name, res.StatusCode)
+	}
+	var reader io.Reader = res.Body
+	if strings.HasSuffix(strings.ToLower(file.Name), ".gz") {
+		zr, err := gzip.NewReader(res.Body)
+		if err != nil {
+			return "", err
+		}
+		defer zr.Close()
+		reader = zr
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, pubmedMetadataLimit+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > pubmedMetadataLimit {
+		return "", fmt.Errorf("%s is larger than the inline metadata limit", file.Name)
+	}
+	if bytes.ContainsRune(data, 0) {
+		return "", fmt.Errorf("%s is not text metadata", file.Name)
+	}
+	return string(data), nil
+}
+
 func (c geoClient) pubmedDatasets(ctx context.Context, uids []string) ([]pubmedDataset, error) {
 	datasets := []pubmedDataset{}
 	if len(uids) == 0 {
@@ -386,7 +482,11 @@ func (c geoClient) pubmedDatasets(ctx context.Context, uids []string) ([]pubmedD
 	for worker := range workers {
 		wg.Go(func() {
 			for i := worker; i < len(datasets); i += workers {
-				datasets[i].geoFileInventory = c.fileInventory(ctx, datasets[i].Accession)
+				inv := c.fileInventory(ctx, datasets[i].Accession)
+				datasets[i].FilesError = inv.FilesError
+				for _, file := range inv.Files {
+					datasets[i].Files = append(datasets[i].Files, pubmedDatasetFile{geoFile: file})
+				}
 			}
 		})
 	}
@@ -402,15 +502,28 @@ func (c geoClient) entrezXML(ctx context.Context, operation string, query url.Va
 	if c.apiKey != "" {
 		query.Set("api_key", c.apiKey)
 	}
-	res, err := c.get(ctx, c.eutils+"/"+operation+"?"+query.Encode())
-	if err != nil {
-		return nil, err
+	address := c.eutils + "/" + operation + "?" + query.Encode()
+	for attempt := 0; ; attempt++ {
+		res, err := c.get(ctx, address)
+		if err != nil {
+			return nil, err
+		}
+		if res.StatusCode == http.StatusOK {
+			defer res.Body.Close()
+			return readGEOMetadata(res.Body)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusTooManyRequests || attempt == 2 {
+			return nil, fmt.Errorf("NCBI PubMed metadata request failed: HTTP %d %s", res.StatusCode, http.StatusText(res.StatusCode))
+		}
+		timer := time.NewTimer(time.Duration(attempt+1) * time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
 	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("NCBI PubMed metadata request failed: HTTP %d %s", res.StatusCode, http.StatusText(res.StatusCode))
-	}
-	return readGEOMetadata(res.Body)
 }
 
 func xmlPlain(raw string) string {

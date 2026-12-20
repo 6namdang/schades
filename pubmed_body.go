@@ -68,6 +68,7 @@ func (c geoClient) pubmedPMCID(ctx context.Context, pmid string) (string, error)
 	}
 	err := c.entrez(ctx, "elink.fcgi", url.Values{
 		"dbfrom":   {"pubmed"},
+		"db":       {"pmc"},
 		"linkname": {"pubmed_pmc"},
 		"id":       {pmid},
 	}, &response)

@@ -36,6 +36,8 @@ schades pubmed body --pmid 31915294
 
 New in v0.10.0: `pubmed body` returns the public full text for one PMID. The abstract alone is not treated as the paper body.
 
+New in v0.11.0: `pubmed search --pmid` returns the paper body, GEO sample details, and small metadata file contents in one result. Multi-paper searches stay abstract plus GEO file URLs.
+
 ### Search NCBI PubMed
 ```sh
 schades pubmed search --name "Claire Hu" --limit 10
