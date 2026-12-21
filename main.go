@@ -15,6 +15,8 @@ import (
 )
 
 const geoUsage = `Usage:
+  schades flyrnai markers DATASET_ID [--cell-type NAME | --cluster ID]
+                          [--top N | --all-genes] [--details]
   schades geo search QUERY [--organism NAME] [--type TYPE] [--limit N] [--offset N] [--include-files]
   schades geo view ACCESSION [--details] [--include-files]
   schades geo files ACCESSION [--file NAME]
@@ -27,6 +29,11 @@ const geoUsage = `Usage:
   schades query [--species NAME] [--tissue NAME] [--stage TEXT] [--sex TEXT]
                 [--disease TEXT] [--perturbation TEXT] [--assay TEXT]
   schades pubmed body --pmid ID
+
+FlyRNAi: precomputed DRscDB marker tables, no expression matrix. Default:
+first 10 genes per cluster in source order, all clusters unless filtered.
+Use --details for gene IDs and published statistics. FCA gut example:
+  schades flyrnai markers 127 --cell-type "intestinal stem cell" --top 10
 
 Accessions: GSE (series), GSM (sample), GPL (platform), GDS (curated dataset).
 Search defaults to Series records. Types: series, dataset, sample, platform, all.
@@ -51,7 +58,7 @@ func main() {
 	client := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		first := via[0].URL
 		if len(via) >= 10 || req.URL.Host != first.Host || req.URL.Scheme != first.Scheme {
-			return errors.New("unexpected redirect from NCBI GEO")
+			return errors.New("unexpected HTTP redirect")
 		}
 		return nil
 	}}
@@ -77,11 +84,15 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 		return 0
 	}
 	isHelp := func(arg string) bool { return arg == "-h" || arg == "--help" || arg == "help" }
-	if isHelp(args[0]) || ((args[0] == "geo" || args[0] == "pubmed") && (len(args) == 1 || isHelp(args[1]))) ||
+	group := args[0] == "geo" || args[0] == "pubmed" || args[0] == "flyrnai"
+	if isHelp(args[0]) || (group && (len(args) == 1 || isHelp(args[1]))) ||
 		(args[0] == "query" && (len(args) == 1 || isHelp(args[1]))) ||
-		(len(args) == 3 && (args[0] == "geo" || args[0] == "pubmed") && (args[2] == "-h" || args[2] == "--help")) {
+		(len(args) == 3 && group && (args[2] == "-h" || args[2] == "--help")) {
 		fmt.Fprintln(out, geoUsage)
 		return 0
+	}
+	if args[0] == "flyrnai" {
+		return runFlyRNAi(ctx, args[1:], out, client.http, fail)
 	}
 	if args[0] == "query" {
 		return runQuery(ctx, args[1:], out, stderr, client, fail)
@@ -90,7 +101,7 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 		return runPubMed(ctx, args[1:], out, stderr, client, fail)
 	}
 	if len(args) < 3 || args[0] != "geo" {
-		return fail(2, errors.New("expected a GEO or PubMed command; run schades --help"))
+		return fail(2, errors.New("expected geo, pubmed, flyrnai or query; run schades --help"))
 	}
 
 	action := args[1]

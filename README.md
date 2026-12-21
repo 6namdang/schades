@@ -1,6 +1,6 @@
 # schades
 
-`schades` is a standalone CLI for coding agents and people to search PubMed, inspect gene-expression studies, and pull files directly from NCBI GEO.
+`schades` is a standalone CLI for coding agents and people to search PubMed, retrieve FlyRNAi marker lists, and pull files directly from NCBI GEO.
 
 # Install
 
@@ -29,6 +29,22 @@ The installer adds `%LOCALAPPDATA%\schades\bin` to your user `PATH`.
 [If PowerShell's `RemoteSigned` policy flags the downloaded script, run `Unblock-File -LiteralPath .\install.ps1`]
 
 You can also download the matching executable from [Releases](https://github.com/6namdang/schades-releases/releases).
+
+## Precomputed markers from FlyRNAi (DRscDB)
+
+```sh
+schades flyrnai markers 127 --cell-type "intestinal stem cell" --top 10
+schades flyrnai markers 127 --cluster 29 --all-genes --details
+schades flyrnai markers 127 --top 5
+```
+
+Use a [DRscDB dataset ID](https://www.flyrnai.org/tools/single_cell/web/marker_home/), not a PMID or GEO accession. For example, [127](https://www.flyrnai.org/tools/single_cell/web/show_markers/127) is the Fly Cell Atlas gut dataset, while [8](https://www.flyrnai.org/tools/single_cell/web/show_markers/8) is a separate adult midgut study. Cluster IDs are local to the dataset.
+
+`--cell-type` matches the full published cluster or cell type name, ignoring case. `--cluster` selects a DRscDB cluster ID instead. Omit both for all clusters. Schades requests the live index and each selected marker table, never an expression matrix or H5AD. A missing or inconsistent table fails the command rather than silently returning a partial list.
+
+Each `clusters[]` entry includes `genes` in source order, `total` before limiting, and `source_url`. The default is the first 10 rows per cluster. `--top N` limits the output; `--all-genes` returns every row. `--details` adds `markers[]` with the one-based source rank, gene IDs and available statistics as reported strings, preserving precision and omitting blank values.
+
+In the [FCA gut stem cell table](https://www.flyrnai.org/tools/single_cell/web/show_markers_table/127/29/NULL), the first rows have the highest average log fold change against the other clusters combined. This is not a ranking of how well a gene distinguishes two specific cell types. Schades does not rerank genes or assign cell identities.
 
 ## Query fields for agents
 
