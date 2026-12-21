@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/html"
@@ -29,7 +30,14 @@ type flyResult struct {
 	DatasetID string       `json:"dataset_id"`
 	Dataset   string       `json:"dataset,omitempty"`
 	PMID      string       `json:"pmid,omitempty"`
+	Species   string       `json:"species,omitempty"`
 	Tissue    string       `json:"tissue,omitempty"`
+	Ontology  string       `json:"ontology,omitempty"`
+	Stage     string       `json:"stage,omitempty"`
+	Sex       string       `json:"sex,omitempty"`
+	Subset    string       `json:"subset,omitempty"`
+	Treatment string       `json:"treatment,omitempty"`
+	Reference bool         `json:"reference,omitempty"`
 	Source    string       `json:"source_url"`
 	Order     string       `json:"order"`
 	Clusters  []flyCluster `json:"clusters"`
@@ -61,18 +69,25 @@ type flyMarker struct {
 }
 
 func runFlyRNAi(ctx context.Context, args []string, out io.Writer, client *http.Client, fail func(int, error) int) int {
-	if len(args) < 2 || args[0] != "markers" || !flyDatasetID.MatchString(args[1]) {
-		return fail(2, errors.New("expected flyrnai markers DATASET_ID (positive integer); run schades --help"))
+	if len(args) < 1 || args[0] != "markers" {
+		return fail(2, errors.New("expected flyrnai markers DATASET_ID or --species NAME --tissue NAME; run schades --help"))
 	}
 	flags := flag.NewFlagSet("flyrnai markers", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var opts flyOptions
+	var fields sampleFields
 	flags.StringVar(&opts.cellType, "cell-type", "", "exact cluster or cell type name")
 	flags.StringVar(&opts.cluster, "cluster", "", "DRscDB cluster ID")
 	flags.IntVar(&opts.top, "top", 10, "first N genes per cluster")
 	flags.BoolVar(&opts.details, "details", false, "include marker statistics")
 	all := flags.Bool("all-genes", false, "all genes per cluster")
-	if err := flags.Parse(args[2:]); err != nil {
+	addSampleFlags(flags, &fields, map[string]string{})
+	id := ""
+	flagArgs := args[1:]
+	if len(flagArgs) > 0 && flyDatasetID.MatchString(flagArgs[0]) {
+		id, flagArgs = flagArgs[0], flagArgs[1:]
+	}
+	if err := flags.Parse(flagArgs); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(out, geoUsage)
 			return 0
@@ -90,9 +105,28 @@ func runFlyRNAi(ctx context.Context, args []string, out io.Writer, client *http.
 	if *all {
 		opts.top = 0
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	search := fields.species != "" || fields.tissue != "" || fields.stage != "" || fields.sex != ""
+	if id == "" && !search {
+		return fail(2, errors.New("expected flyrnai markers DATASET_ID or --species NAME --tissue NAME; run schades --help"))
+	}
+	if id != "" && search {
+		return fail(2, errors.New("use either DATASET_ID or --species/--tissue, not both"))
+	}
+	if search && (fields.species == "" || fields.tissue == "") {
+		return fail(2, errors.New("marker search requires --species and --tissue"))
+	}
+	if search && opts.cluster != "" {
+		return fail(2, errors.New("--cluster requires DATASET_ID; cluster IDs are local to one dataset"))
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	result, err := flyMarkers(ctx, client, args[1], opts)
+	var result any
+	var err error
+	if search {
+		result, err = flySearchMarkers(ctx, client, fields, opts)
+	} else {
+		result, err = flyMarkers(ctx, client, id, opts)
+	}
 	if err != nil {
 		return fail(1, err)
 	}
@@ -109,6 +143,7 @@ func flyMarkers(ctx context.Context, client *http.Client, id string, opts flyOpt
 		return nil, fmt.Errorf("FlyRNAi dataset %s: %w", id, err)
 	}
 	var available []string
+	var selected []flyCluster
 	for _, row := range index {
 		c := flyCluster{ID: row["cluster id"], Name: row["cluster name"], CellType: row["cell type name"], Sample: row["sample id"]}
 		if row["dataset id"] != id || c.ID == "" || (c.Name == "" && c.CellType == "") {
@@ -127,15 +162,44 @@ func flyMarkers(ctx context.Context, client *http.Client, id string, opts flyOpt
 			return nil, fmt.Errorf("missing or inconsistent FlyRNAi table link for cluster %s", c.ID)
 		}
 		c.Source = flyHost + path
-		if err := c.readMarkers(ctx, client, id, opts); err != nil {
-			return nil, fmt.Errorf("FlyRNAi cluster %s (%s): %w", c.ID, c.Source, err)
-		}
-		result.Clusters = append(result.Clusters, c)
+		selected = append(selected, c)
 	}
+	clusters, err := readFlyClusters(ctx, client, id, opts, selected)
+	if err != nil {
+		return nil, err
+	}
+	result.Clusters = append(result.Clusters, clusters...)
 	if len(result.Clusters) == 0 {
 		return nil, fmt.Errorf("no matching FlyRNAi cluster in dataset %s; available: %s", id, strings.Join(available, ", "))
 	}
 	return result, nil
+}
+
+func readFlyClusters(ctx context.Context, client *http.Client, id string, opts flyOptions, selected []flyCluster) ([]flyCluster, error) {
+	out := make([]flyCluster, len(selected))
+	errs := make([]error, len(selected))
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i, cluster := range selected {
+		wg.Add(1)
+		go func(i int, c flyCluster) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if err := c.readMarkers(ctx, client, id, opts); err != nil {
+				errs[i] = fmt.Errorf("FlyRNAi cluster %s (%s): %w", c.ID, c.Source, err)
+				return
+			}
+			out[i] = c
+		}(i, cluster)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func (c *flyCluster) readMarkers(ctx context.Context, client *http.Client, id string, opts flyOptions) error {
@@ -172,12 +236,7 @@ var flyDatasetID = regexp.MustCompile(`^[1-9][0-9]*$`)
 var flyRows = regexp.MustCompile(`^Rows:\s*([0-9]+)$`)
 
 func fetchFlyTable(ctx context.Context, client *http.Client, address string, metadata *flyResult) ([]map[string]string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "schades")
-	res, err := client.Do(req)
+	res, err := flyGET(ctx, client, address)
 	if err != nil {
 		return nil, err
 	}
@@ -209,13 +268,23 @@ func fetchFlyTable(ctx context.Context, client *http.Client, address string, met
 		}
 		if metadata != nil && (n.Data == "li" || n.Data == "h3") {
 			key, value, _ := strings.Cut(flyText(n), ":")
+			value = strings.TrimSpace(value)
 			switch strings.ToLower(key) {
 			case "dataset":
-				metadata.Dataset = strings.TrimSpace(value)
+				metadata.Dataset = value
 			case "pmid":
-				metadata.PMID = strings.TrimSpace(value)
+				metadata.PMID = value
 			case "tissue":
-				metadata.Tissue = strings.TrimSpace(value)
+				metadata.Tissue = value
+			case "ontology":
+				metadata.Ontology = value
+			case "stage":
+				metadata.Stage = value
+			case "subset name":
+				metadata.Subset = value
+				metadata.Sex = flySubsetSex(value)
+			case "treatment condition":
+				metadata.Treatment = value
 			}
 		}
 		if n.Data == "table" && flyAttr(n, "id") == "marker_results" {

@@ -33,10 +33,13 @@ You can also download the matching executable from [Releases](https://github.com
 ## Precomputed markers from FlyRNAi (DRscDB)
 
 ```sh
+schades flyrnai markers --species "Drosophila melanogaster" --tissue midgut --stage adult --sex female --top 10
 schades flyrnai markers 127 --cell-type "intestinal stem cell" --top 10
 schades flyrnai markers 127 --cluster 29 --all-genes --details
 schades flyrnai markers 127 --top 5
 ```
+
+Search by context with `--species` and `--tissue`. Optional `--stage` and `--sex` narrow the match. Schades keeps species and tissue, then drops sex, then stage, and reports `matched_with` and `relaxed`. Specific studies are preferred. If none remain and the species is Drosophila, Schades falls back to the matching Fly Cell Atlas tissue table and sets `fallback: true`. Human and mouse searches do not use that atlas. A dataset ID still looks up one table directly.
 
 Use a [DRscDB dataset ID](https://www.flyrnai.org/tools/single_cell/web/marker_home/), not a PMID or GEO accession. For example, [127](https://www.flyrnai.org/tools/single_cell/web/show_markers/127) is the Fly Cell Atlas gut dataset, while [8](https://www.flyrnai.org/tools/single_cell/web/show_markers/8) is a separate adult midgut study. Cluster IDs are local to the dataset.
 

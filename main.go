@@ -17,6 +17,8 @@ import (
 const geoUsage = `Usage:
   schades flyrnai markers DATASET_ID [--cell-type NAME | --cluster ID]
                           [--top N | --all-genes] [--details]
+  schades flyrnai markers --species NAME --tissue NAME [--stage TEXT] [--sex TEXT]
+                          [--cell-type NAME] [--top N | --all-genes] [--details]
   schades geo search QUERY [--organism NAME] [--type TYPE] [--limit N] [--offset N] [--include-files]
   schades geo view ACCESSION [--details] [--include-files]
   schades geo files ACCESSION [--file NAME]
@@ -32,7 +34,10 @@ const geoUsage = `Usage:
 
 FlyRNAi: precomputed DRscDB marker tables, no expression matrix. Default:
 first 10 genes per cluster in source order, all clusters unless filtered.
-Use --details for gene IDs and published statistics. FCA gut example:
+Use --details for gene IDs and published statistics. Marker search keeps
+species and tissue, then drops sex, then stage. If no specific study remains,
+Drosophila searches fall back to the Fly Cell Atlas tissue table.
+  schades flyrnai markers --species "Drosophila melanogaster" --tissue midgut --stage adult --sex female
   schades flyrnai markers 127 --cell-type "intestinal stem cell" --top 10
 
 Accessions: GSE (series), GSM (sample), GPL (platform), GDS (curated dataset).

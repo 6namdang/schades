@@ -38,6 +38,14 @@ New in v0.10.0: `pubmed body` returns the public full text for one PMID. The abs
 
 New in v0.11.0: `pubmed search --pmid` returns the paper body, GEO sample details, and small metadata file contents in one result. Multi-paper searches stay abstract plus GEO file URLs.
 
+### Retrieve FlyRNAi marker lists
+```sh
+schades flyrnai markers --species "Drosophila melanogaster" --tissue midgut --stage adult --sex female --cell-type ISC/EB --top 10
+schades flyrnai markers 127 --cell-type "intestinal stem cell" --top 10
+```
+
+New in v0.12.0: `flyrnai markers` returns precomputed DRscDB marker tables. Search by species and tissue, drop sex then stage, and fall back to the Fly Cell Atlas only for Drosophila when no specific study remains.
+
 ### Search NCBI PubMed
 ```sh
 schades pubmed search --name "Claire Hu" --limit 10
