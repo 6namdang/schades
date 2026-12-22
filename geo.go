@@ -22,12 +22,13 @@ const (
 var geoAccession = regexp.MustCompile(`^G(?:SE|SM|PL|DS)[1-9][0-9]*$`)
 
 type geoClient struct {
-	http   *http.Client
-	eutils string
-	ftp    string
-	pmc    string
-	email  string
-	apiKey string
+	http     *http.Client
+	eutils   string
+	ftp      string
+	pmc      string
+	pmcCloud string
+	email    string
+	apiKey   string
 }
 
 type geoSample struct {

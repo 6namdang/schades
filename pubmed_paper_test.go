@@ -41,7 +41,7 @@ func TestPubMedPMIDLookupReturnsPaperAndGEO(t *testing.T) {
 			switch query.Get("term") {
 			case "31915294[pmid]":
 				fmt.Fprint(w, `{"esearchresult":{"count":"1","idlist":["31915294"]}}`)
-			case `"single cell"[tw]`:
+			case `"single"[tw] AND "cell"[tw]`:
 				fmt.Fprint(w, `{"esearchresult":{"count":"1","idlist":["31915294"]}}`)
 			default:
 				t.Errorf("unexpected PubMed term %q", query.Get("term"))

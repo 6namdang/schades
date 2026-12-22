@@ -23,13 +23,30 @@ type flySearchQuery struct {
 }
 
 type flySearchResult struct {
-	Query          flySearchQuery `json:"query"`
-	MatchedWith    []string       `json:"matched_with"`
-	Relaxed        []string       `json:"relaxed,omitempty"`
-	Fallback       bool           `json:"fallback"`
-	FallbackReason string         `json:"fallback_reason,omitempty"`
-	Mismatches     []string       `json:"mismatches,omitempty"`
-	Results        []flyResult    `json:"results"`
+	Query           flySearchQuery `json:"query"`
+	MatchedWith     []string       `json:"matched_with"`
+	Relaxed         []string       `json:"relaxed,omitempty"`
+	Fallback        bool           `json:"fallback"`
+	FallbackReason  string         `json:"fallback_reason,omitempty"`
+	Mismatches      []string       `json:"mismatches,omitempty"`
+	UnknownFields   []string       `json:"unknown_fields,omitempty"`
+	Results         []flyResult    `json:"results"`
+	References      []flyReference `json:"references,omitempty"`
+	AvailableLabels []string       `json:"available_specific_labels,omitempty"`
+}
+
+type flyReference struct {
+	DatasetID  string `json:"dataset_id"`
+	Title      string `json:"title"`
+	PMID       string `json:"pmid,omitempty"`
+	Tissue     string `json:"tissue"`
+	StageMatch string `json:"stage_match,omitempty"`
+	Source     string `json:"source_url"`
+}
+
+type flyCandidate struct {
+	flyResult
+	index []map[string]string
 }
 
 type flyCatalogRow struct {
@@ -41,16 +58,25 @@ func flySearchMarkers(ctx context.Context, client *http.Client, fields sampleFie
 	if err != nil {
 		return nil, err
 	}
-	var specific, atlas []flyResult
+	result := &flySearchResult{
+		Query:   flySearchQuery{Species: fields.species, Tissue: fields.tissue, Stage: fields.stage, Sex: fields.sex},
+		Results: []flyResult{},
+	}
+	var specific, atlas []flyCandidate
+	var atlasRows []flyCatalogRow
 	for _, row := range rows {
 		if !flySpeciesMatch(fields.species, row.Species) {
 			continue
 		}
-		atlasRow := row.PMID == flyAtlasPMID || strings.EqualFold(row.Title, "FCA Data")
-		if !atlasRow && !flyTissueMatch(fields.tissue, row.Tissue, "") {
+		if !flyTissueMatch(fields.tissue, row.Tissue, "") {
 			continue
 		}
-		if atlasRow && !flyTissueMatch(fields.tissue, row.Tissue, "") {
+		if row.PMID == flyAtlasPMID || strings.EqualFold(row.Title, "FCA Data") {
+			atlasRows = append(atlasRows, row)
+			result.References = append(result.References, flyReference{
+				row.ID, "Fly Cell Atlas", row.PMID, row.Tissue, flyStageStatus(fields.stage, "", row.Subset),
+				flyHost + flyPath + "show_markers/" + row.ID,
+			})
 			continue
 		}
 		meta, err := flyDatasetMeta(ctx, client, row)
@@ -59,13 +85,12 @@ func flySearchMarkers(ctx context.Context, client *http.Client, fields sampleFie
 		}
 		if meta.Reference {
 			atlas = append(atlas, meta)
+			result.References = append(result.References, flyReference{
+				meta.DatasetID, "Fly Cell Atlas", meta.PMID, meta.Tissue, flyStageStatus(fields.stage, meta.Stage, meta.Subset), meta.Source,
+			})
 			continue
 		}
 		specific = append(specific, meta)
-	}
-	result := &flySearchResult{
-		Query:   flySearchQuery{Species: fields.species, Tissue: fields.tissue, Stage: fields.stage, Sex: fields.sex},
-		Results: []flyResult{},
 	}
 	steps := []struct {
 		keepStage, keepSex bool
@@ -100,13 +125,14 @@ func flySearchMarkers(ctx context.Context, client *http.Client, fields sampleFie
 		if err != nil {
 			return nil, err
 		}
-		if contextHits > 0 && len(matched) == 0 {
-			return nil, fmt.Errorf("no matching cell type %q in the specific studies for this context; available: %s", opts.cellType, strings.Join(labels, ", "))
-		}
-		if len(matched) == 0 {
+		if contextHits == 0 {
 			continue
 		}
-		result.Results = matched
+		if len(matched) > 0 {
+			result.Results = matched
+		} else {
+			result.AvailableLabels = labels
+		}
 		result.Relaxed = flyRelaxed(fields, step.relaxed)
 		result.MatchedWith = flyMatchedWith(fields, result.Relaxed)
 		return result, nil
@@ -116,10 +142,18 @@ func flySearchMarkers(ctx context.Context, client *http.Client, fields sampleFie
 		result.Relaxed = flyRelaxed(fields, []string{"sex", "stage"})
 		return result, nil
 	}
+	for _, row := range atlasRows {
+		meta, err := flyDatasetMeta(ctx, client, row)
+		if err != nil {
+			return nil, err
+		}
+		atlas = append(atlas, meta)
+	}
 	matched, _, _, err := flyCollect(ctx, client, atlas, fields, opts, false, false)
 	if err != nil {
 		return nil, err
 	}
+	usedWholeBody := false
 	if len(matched) == 0 {
 		for _, row := range rows {
 			if !flySpeciesMatch(fields.species, row.Species) || !(row.PMID == flyAtlasPMID || strings.EqualFold(row.Title, "FCA Data")) {
@@ -138,19 +172,32 @@ func flySearchMarkers(ctx context.Context, client *http.Client, fields sampleFie
 		if err != nil {
 			return nil, err
 		}
+		usedWholeBody = len(matched) > 0
 	}
-	result.Results = matched
+	if len(matched) > 0 {
+		result.Results = matched
+	}
 	result.Fallback = len(matched) > 0
 	result.Relaxed = flyRelaxed(fields, []string{"sex", "stage"})
+	if usedWholeBody {
+		result.Relaxed = append(result.Relaxed, "tissue")
+	}
 	result.MatchedWith = flyMatchedWith(fields, result.Relaxed)
 	if result.Fallback {
 		result.FallbackReason = "no specific DRscDB dataset matched; used Fly Cell Atlas"
-		result.Mismatches = flyMismatches(fields, matched[0])
+		if usedWholeBody {
+			result.FallbackReason = "no same-tissue dataset matched; used whole-body Fly Cell Atlas"
+		}
+		result.Mismatches, result.UnknownFields = flyMismatches(fields, matched[0])
+		for i := range result.Results {
+			d := &result.Results[i]
+			d.StageMatch = flyStageStatus(fields.stage, d.Stage, d.Subset)
+		}
 	}
 	return result, nil
 }
 
-func flyCollect(ctx context.Context, client *http.Client, candidates []flyResult, fields sampleFields, opts flyOptions, keepStage, keepSex bool) ([]flyResult, int, []string, error) {
+func flyCollect(ctx context.Context, client *http.Client, candidates []flyCandidate, fields sampleFields, opts flyOptions, keepStage, keepSex bool) ([]flyResult, int, []string, error) {
 	var matched []flyResult
 	var labels []string
 	contextHits := 0
@@ -158,14 +205,15 @@ func flyCollect(ctx context.Context, client *http.Client, candidates []flyResult
 		if !flyTissueMatch(fields.tissue, meta.Tissue, meta.Ontology) {
 			continue
 		}
-		if keepStage && !unknownOrEmpty(fields.stage) && !flyStageMatch(fields.stage, meta.Stage, meta.Subset) {
+		meta.StageMatch = flyStageStatus(fields.stage, meta.Stage, meta.Subset)
+		if keepStage && meta.StageMatch == "mismatch" {
 			continue
 		}
 		if keepSex && !unknownOrEmpty(fields.sex) && !flySexMatch(fields.sex, meta.Sex, meta.Subset) {
 			continue
 		}
 		contextHits++
-		markers, err := flyMarkers(ctx, client, meta.DatasetID, opts)
+		markers, err := readFlyDataset(ctx, client, meta.flyResult, meta.index, opts)
 		if err != nil {
 			if strings.Contains(err.Error(), "no matching FlyRNAi cluster") {
 				if _, rest, ok := strings.Cut(err.Error(), "available: "); ok {
@@ -174,11 +222,6 @@ func flyCollect(ctx context.Context, client *http.Client, candidates []flyResult
 				continue
 			}
 			return nil, 0, nil, err
-		}
-		markers.Species, markers.Ontology, markers.Stage = meta.Species, meta.Ontology, meta.Stage
-		markers.Sex, markers.Subset, markers.Treatment, markers.Reference = meta.Sex, meta.Subset, meta.Treatment, meta.Reference
-		if markers.Tissue == "" {
-			markers.Tissue = meta.Tissue
 		}
 		matched = append(matched, *markers)
 	}
@@ -190,8 +233,8 @@ func flyCollect(ctx context.Context, client *http.Client, candidates []flyResult
 	return matched, contextHits, labels, nil
 }
 
-func flyCollectAtlasBody(ctx context.Context, client *http.Client, atlas []flyResult, opts flyOptions) ([]flyResult, int, []string, error) {
-	var body []flyResult
+func flyCollectAtlasBody(ctx context.Context, client *http.Client, atlas []flyCandidate, opts flyOptions) ([]flyResult, int, []string, error) {
+	var body []flyCandidate
 	for _, meta := range atlas {
 		if flyTissueMatch("whole body", meta.Tissue, meta.Ontology) {
 			body = append(body, meta)
@@ -228,16 +271,17 @@ func fetchFlyCatalog(ctx context.Context, client *http.Client) ([]flyCatalogRow,
 	return nil, fmt.Errorf("FlyRNAi marker catalog table not found")
 }
 
-func flyDatasetMeta(ctx context.Context, client *http.Client, row flyCatalogRow) (flyResult, error) {
+func flyDatasetMeta(ctx context.Context, client *http.Client, row flyCatalogRow) (flyCandidate, error) {
 	meta := flyResult{
 		DatasetID: row.ID, Dataset: row.Title, PMID: row.PMID, Species: row.Species,
 		Tissue: row.Tissue, Subset: row.Subset, Sex: flySubsetSex(row.Subset), Treatment: row.Treatment,
 		Reference: row.PMID == flyAtlasPMID || strings.EqualFold(row.Title, "FCA Data"),
-		Source:    flyHost + flyPath + "show_markers/" + row.ID,
+		Source:    flyHost + flyPath + "show_markers/" + row.ID, Order: "source",
 	}
 	page := flyResult{}
-	if _, err := fetchFlyTable(ctx, client, meta.Source, &page); err != nil {
-		return flyResult{}, fmt.Errorf("FlyRNAi dataset %s: %w", row.ID, err)
+	index, err := fetchFlyTable(ctx, client, meta.Source, &page)
+	if err != nil {
+		return flyCandidate{}, fmt.Errorf("FlyRNAi dataset %s: %w", row.ID, err)
 	}
 	if page.Dataset != "" {
 		meta.Dataset = page.Dataset
@@ -253,7 +297,7 @@ func flyDatasetMeta(ctx context.Context, client *http.Client, row flyCatalogRow)
 		meta.Subset, meta.Sex = page.Subset, page.Sex
 	}
 	meta.Reference = meta.Reference || meta.PMID == flyAtlasPMID || strings.EqualFold(meta.Dataset, "FCA Data")
-	return meta, nil
+	return flyCandidate{meta, index}, nil
 }
 
 func fetchFlyDoc(ctx context.Context, client *http.Client, address string) (*html.Node, error) {
@@ -334,9 +378,26 @@ func flyCanonTissue(value string) string {
 	}
 }
 
-func flyStageMatch(query, stage, subset string) bool {
+func flyStageStatus(query, stage, subset string) string {
+	if unknownOrEmpty(query) {
+		return ""
+	}
 	q := flyCanonStage(query)
-	return q != "" && (q == flyCanonStage(stage) || q == flyCanonStage(subset))
+	s := flyCanonStage(stage)
+	age := ""
+	if raw, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(subset)), "age_"); ok {
+		age = flyCanonStage(raw)
+	}
+	if q == s || (age != "" && q == age) {
+		return "match"
+	}
+	switch s {
+	case "", "-", "n/a", "na", "not specified", "unknown":
+		if age == "" {
+			return "unknown"
+		}
+	}
+	return "mismatch"
 }
 
 func flyCanonStage(value string) string {
@@ -345,12 +406,12 @@ func flyCanonStage(value string) string {
 	v = strings.TrimPrefix(v, "age ")
 	v = strings.TrimSuffix(v, " days")
 	v = strings.TrimSuffix(v, " day")
-	v = strings.TrimSuffix(v, "d")
-	v = strings.TrimSpace(v)
-	if v == "adult" {
-		return "adult"
+	if age, ok := strings.CutSuffix(v, "d"); ok {
+		if _, err := strconv.Atoi(strings.TrimSpace(age)); err == nil {
+			v = age
+		}
 	}
-	return v
+	return strings.TrimSpace(v)
 }
 
 func flySexMatch(query, sex, subset string) bool {
@@ -397,9 +458,10 @@ func flyMatchedWith(fields sampleFields, relaxed []string) []string {
 	return matched
 }
 
-func flyMismatches(fields sampleFields, got flyResult) []string {
-	var out []string
-	if !unknownOrEmpty(fields.stage) && !flyStageMatch(fields.stage, got.Stage, got.Subset) {
+func flyMismatches(fields sampleFields, got flyResult) (out, unknown []string) {
+	if status := flyStageStatus(fields.stage, got.Stage, got.Subset); status == "unknown" {
+		unknown = append(unknown, "stage")
+	} else if status == "mismatch" {
 		stage := got.Stage
 		if stage == "" {
 			stage = got.Subset
@@ -412,12 +474,13 @@ func flyMismatches(fields sampleFields, got flyResult) []string {
 	if !unknownOrEmpty(fields.sex) && !flySexMatch(fields.sex, got.Sex, got.Subset) {
 		sex := got.Sex
 		if sex == "" {
-			sex = "unknown"
+			unknown = append(unknown, "sex")
+		} else {
+			out = append(out, "sex: "+sex)
 		}
-		out = append(out, "sex: "+sex)
 	}
 	if !flyTissueMatch(fields.tissue, got.Tissue, got.Ontology) {
 		out = append(out, "tissue: "+got.Tissue)
 	}
-	return out
+	return out, unknown
 }

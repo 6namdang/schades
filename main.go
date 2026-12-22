@@ -31,12 +31,14 @@ const geoUsage = `Usage:
   schades query [--species NAME] [--tissue NAME] [--stage TEXT] [--sex TEXT]
                 [--disease TEXT] [--perturbation TEXT] [--assay TEXT]
   schades pubmed body --pmid ID
+  schades pubmed markers --pmid ID [--cluster LABEL] [--article PATH] [--supplement PATH ...]
+                         [--review-rows N]
 
 FlyRNAi: precomputed DRscDB marker tables, no expression matrix. Default:
 first 10 genes per cluster in source order, all clusters unless filtered.
 Use --details for gene IDs and published statistics. Marker search keeps
-species and tissue, then drops sex, then stage. If no specific study remains,
-Drosophila searches fall back to the Fly Cell Atlas tissue table.
+species and tissue, then relaxes sex, then stage when needed. Unknown stages
+remain candidates. Same-tissue Fly Cell Atlas references are listed separately.
   schades flyrnai markers --species "Drosophila melanogaster" --tissue midgut --stage adult --sex female
   schades flyrnai markers 127 --cell-type "intestinal stem cell" --top 10
 
@@ -51,6 +53,8 @@ PubMed search returns abstract, authors, journal, date, linked GEO
 accessions, and file lists. pubmed search --pmid also returns the paper
 body, GEO sample details, and small metadata file contents.
 pubmed body returns the public full text for one PMID when PMC provides it.
+pubmed markers returns cited article passages and supplement evidence with
+explicit source coverage. GEO accessions are pointers only.
 query checks extracted species, tissue, stage, and sex before search.
 Structured search requires species and tissue. If a full field set returns
 zero matches, search drops sex, then stage, then tissue, and reports that.
@@ -68,12 +72,13 @@ func main() {
 		return nil
 	}}
 	code := runCLI(ctx, os.Args[1:], os.Stdout, os.Stderr, geoClient{
-		http:   client,
-		eutils: "https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
-		ftp:    "https://ftp.ncbi.nlm.nih.gov/geo",
-		pmc:    "https://pmc.ncbi.nlm.nih.gov",
-		email:  os.Getenv("NCBI_EMAIL"),
-		apiKey: os.Getenv("NCBI_API_KEY"),
+		http:     client,
+		eutils:   "https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
+		ftp:      "https://ftp.ncbi.nlm.nih.gov/geo",
+		pmc:      "https://pmc.ncbi.nlm.nih.gov",
+		pmcCloud: "https://pmc-oa-opendata.s3.amazonaws.com",
+		email:    os.Getenv("NCBI_EMAIL"),
+		apiKey:   os.Getenv("NCBI_API_KEY"),
 	})
 	stop()
 	os.Exit(code)
@@ -276,11 +281,14 @@ func runPubMedBody(ctx context.Context, args []string, out, stderr io.Writer, cl
 }
 
 func runPubMed(ctx context.Context, args []string, out, stderr io.Writer, client geoClient, fail func(int, error) int) int {
-	if len(args) == 0 || (args[0] != "search" && args[0] != "body") {
-		return fail(2, errors.New("expected pubmed search or pubmed body; run schades --help"))
+	if len(args) == 0 || (args[0] != "search" && args[0] != "body" && args[0] != "markers") {
+		return fail(2, errors.New("expected pubmed search, body or markers; run schades --help"))
 	}
 	if args[0] == "body" {
 		return runPubMedBody(ctx, args[1:], out, stderr, client, fail)
+	}
+	if args[0] == "markers" {
+		return runPubMedMarkers(ctx, args[1:], out, client, fail)
 	}
 	options, err := parsePubMedSearch(args[1:])
 	if err != nil {

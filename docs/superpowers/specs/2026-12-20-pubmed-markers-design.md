@@ -17,16 +17,18 @@ matrices. The same label in explicitly different study contexts (tissue,
 condition, technology or analysis) produces separate groups with `context`;
 the filter returns all such groups. Keep unscoped evidence separate from
 context-specific evidence rather than assigning it to every group.
-Existing search and body commands stay unchanged. The Go CLI still runs
+The existing body command stays unchanged. Title and keyword search use
+field-scoped terms instead of a forced phrase and show the sent and
+translated Entrez queries. FlyRNAi discovery keeps unknown-stage specific
+studies and lists same-tissue atlas references separately. The Go CLI runs
 without an external language runtime or model.
 
 ## Approaches
 
-Tables alone give precise row references but leave the agent to extract
-prose. The selected approach also extracts explicit statements with the
-supporting sentence. This covers evidence reported only in Results while
-leaving unclear associations for review. A gene merely mentioned near a
-cluster is not evidence.
+Typed tables give precise row references. The initial implementation
+returns supporting prose as rendered passages for the agent to interpret.
+A gene merely mentioned near a cluster is not evidence, and the tool does
+not automatically infer prose associations.
 
 ## Sources and output
 
@@ -34,10 +36,10 @@ Resolve PMID to PMCID using the existing Entrez client. Use structured
 article text, inline tables and article supplements where available through
 [PMC's programmatic services](https://pmc.ncbi.nlm.nih.gov/tools/developers/)
 including [PMC Cloud](https://pmc.ncbi.nlm.nih.gov/tools/cloud/). Keep
-section, paragraph, inline markup and file references. Do not equate GEO
+section, paragraph, rendered text and file references. Do not equate GEO
 files with article attachments. Support XLSX, CSV and TSV tables. Allow
 repeatable `--supplement PATH` for local tables and `--article PATH` for
-local JATS XML or plain text when the publisher's files aren't distributed
+local JATS XML, saved PMC HTML or plain text when the files aren't distributed
 through those services. Mark local files as user supplied, not independently
 verified against a PMID. Reject a conflicting embedded PMID. A supplied
 article replaces the remote body. Inspect generically named table files
@@ -46,33 +48,28 @@ Limit network time, file sizes and decompressed workbook sizes; do not
 execute formulas or follow arbitrary links. Do not persist remote files.
 
 Emit JSON with `pmid`, `pmcid` when known, `sources`, `clusters` and
-`review`. Each cluster includes its original `cell_type` and three arrays:
+`review`. Each cluster includes its original `cell_type` and distinct evidence arrays:
 
-- `identification_markers`: an explicit assignment statement or a column
+- `identification_markers`: values from explicit assignment columns,
   such as "markers used for identity".
-- `enriched_genes`: genes explicitly described as enriched for that
-  population. Flag open-ended lists such as "and so forth" as partial.
+- `enriched_genes`: values in explicitly labeled enrichment columns.
+  Flag open-ended lists such as "and so forth" as partial.
 - `statistical_markers`: author-reported gene-level differential-expression
   rows linked to a cluster. Preserve source order, contrasts, original
   column names and values, including any fold change, adjusted p-value or
   expression fractions. Do not invent a log base, rescale values, apply
   thresholds or substitute gene-set statistics. Attribute contrasts to
   the explicitly designated target only; send undirected pairs to review.
+- `computed_marker_lists`: explicit computed marker lists without
+  gene-level statistics, kept separate from statistical rows.
 
-Keep gene order deterministic and combine duplicate gene references within
-an identity or enrichment list without losing citations. Do not collapse
-distinct statistical rows. Evidence points to the exact source, section
-and sentence or file, sheet, row and column. Only extract unambiguous
-gene lists and cluster links, not negations, comparisons with unclear
-direction or ambiguous marker columns. Include relevant uncertain passages
-or table references under `review`. Preserve alternate surface labels:
-for example, `ISC/EBs` in "the ISC/EBs cluster" may match `ISC/EB` only
-when the singular is independently established and no distinct plural
-label conflicts. Do not apply this rule to gene symbols. The first release
-supports recognizable patterns across species, not arbitrary natural
-language: explicit identity and enrichment statements with direct gene
-lists, labeled cluster/marker columns, and cluster/gene/statistic rows.
-Document supported forms and surface unrecognized candidate formats.
+Keep table order and original cells, including published marker lists as
+verbatim values. Do not collapse statistical rows. Evidence points to the
+exact source, section/paragraph or file, sheet, row and column. Unclear
+tables are returned under `review` with a bounded raw preview; a sheet
+name is not enough to assign a label. Prose is kept under `passages`
+without label reconciliation. The first release supports labeled
+cluster/marker columns and cluster/gene/statistic rows across species.
 
 Each source reports whether it was read, unavailable, unsupported, failed
 or limited, with reasons. Empty arrays mean no supported evidence found in

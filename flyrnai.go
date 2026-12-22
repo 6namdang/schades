@@ -27,20 +27,21 @@ type flyOptions struct {
 }
 
 type flyResult struct {
-	DatasetID string       `json:"dataset_id"`
-	Dataset   string       `json:"dataset,omitempty"`
-	PMID      string       `json:"pmid,omitempty"`
-	Species   string       `json:"species,omitempty"`
-	Tissue    string       `json:"tissue,omitempty"`
-	Ontology  string       `json:"ontology,omitempty"`
-	Stage     string       `json:"stage,omitempty"`
-	Sex       string       `json:"sex,omitempty"`
-	Subset    string       `json:"subset,omitempty"`
-	Treatment string       `json:"treatment,omitempty"`
-	Reference bool         `json:"reference,omitempty"`
-	Source    string       `json:"source_url"`
-	Order     string       `json:"order"`
-	Clusters  []flyCluster `json:"clusters"`
+	DatasetID  string       `json:"dataset_id"`
+	Dataset    string       `json:"dataset,omitempty"`
+	PMID       string       `json:"pmid,omitempty"`
+	Species    string       `json:"species,omitempty"`
+	Tissue     string       `json:"tissue,omitempty"`
+	Ontology   string       `json:"ontology,omitempty"`
+	Stage      string       `json:"stage,omitempty"`
+	StageMatch string       `json:"stage_match,omitempty"`
+	Sex        string       `json:"sex,omitempty"`
+	Subset     string       `json:"subset,omitempty"`
+	Treatment  string       `json:"treatment,omitempty"`
+	Reference  bool         `json:"reference,omitempty"`
+	Source     string       `json:"source_url"`
+	Order      string       `json:"order"`
+	Clusters   []flyCluster `json:"clusters"`
 }
 
 type flyCluster struct {
@@ -142,6 +143,11 @@ func flyMarkers(ctx context.Context, client *http.Client, id string, opts flyOpt
 	if err != nil {
 		return nil, fmt.Errorf("FlyRNAi dataset %s: %w", id, err)
 	}
+	return readFlyDataset(ctx, client, *result, index, opts)
+}
+
+func readFlyDataset(ctx context.Context, client *http.Client, result flyResult, index []map[string]string, opts flyOptions) (*flyResult, error) {
+	id := result.DatasetID
 	var available []string
 	var selected []flyCluster
 	for _, row := range index {
@@ -172,7 +178,7 @@ func flyMarkers(ctx context.Context, client *http.Client, id string, opts flyOpt
 	if len(result.Clusters) == 0 {
 		return nil, fmt.Errorf("no matching FlyRNAi cluster in dataset %s; available: %s", id, strings.Join(available, ", "))
 	}
-	return result, nil
+	return &result, nil
 }
 
 func readFlyClusters(ctx context.Context, client *http.Client, id string, opts flyOptions, selected []flyCluster) ([]flyCluster, error) {

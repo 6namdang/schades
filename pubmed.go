@@ -62,6 +62,8 @@ type pubmedPaper struct {
 
 type pubmedSearchPage struct {
 	Query       pubmedSearchOptions `json:"query"`
+	EntrezTerm  string              `json:"entrez_term"`
+	Translation string              `json:"query_translation,omitempty"`
 	Total       int                 `json:"total"`
 	Offset      int                 `json:"offset"`
 	NextOffset  *int                `json:"next_offset,omitempty"`
@@ -152,8 +154,14 @@ func (o pubmedSearchOptions) term() string {
 	if o.name != "" {
 		parts = append(parts, o.name+"[au]")
 	}
-	add(o.title, "ti")
-	add(o.keyword, "tw")
+	// A tag after a multiword value still attempts phrase lookup. Scope
+	// each term explicitly so non-adjacent words stay in the requested field.
+	for _, word := range pubmedSearchWords(o.title, true) {
+		add(word, "ti")
+	}
+	for _, word := range pubmedSearchWords(o.keyword, false) {
+		add(word, "tw")
+	}
 	if o.pmid != "" {
 		parts = append(parts, o.pmid+"[pmid]")
 	}
@@ -166,6 +174,33 @@ func (o pubmedSearchOptions) term() string {
 		parts = append(parts, o.year+"[dp]")
 	}
 	return strings.Join(parts, " AND ")
+}
+
+func pubmedSearchWords(value string, title bool) []string {
+	words := strings.Fields(value)
+	if len(words) < 2 {
+		return words
+	}
+	var indexed []string
+	for _, word := range words {
+		// Common connective stopwords are not searchable as standalone
+		// field-tagged terms. Preserve capitalized keywords such as gene symbols.
+		stopword := strings.TrimFunc(word, unicode.IsPunct)
+		if title {
+			stopword = strings.ToLower(stopword)
+		}
+		switch stopword {
+		case "a", "an", "and", "are", "as", "at", "be", "between", "by", "for", "from",
+			"in", "into", "is", "it", "of", "on", "that", "the", "their", "these", "this",
+			"those", "to", "was", "were", "which", "with", "within", "without":
+		default:
+			indexed = append(indexed, word)
+		}
+	}
+	if len(indexed) == 0 {
+		return words
+	}
+	return indexed
 }
 
 func (o pubmedSearchOptions) termWith(filters []fieldFilter) string {
@@ -198,7 +233,7 @@ func (c geoClient) searchPubMed(ctx context.Context, options pubmedSearchOptions
 			if options.fields.used() {
 				page.MatchedWith = filterNames(step)
 				page.Relaxed = droppedNames(filters, step)
-				page.Warnings = options.fields.warnings()
+				page.Warnings = append(page.Warnings, options.fields.warnings()...)
 			}
 			if options.pmid != "" && len(page.Results) == 1 {
 				if err := c.enrichPMIDLookup(ctx, &page.Results[0]); err != nil {
@@ -214,13 +249,21 @@ func (c geoClient) searchPubMed(ctx context.Context, options pubmedSearchOptions
 func (c geoClient) searchPubMedOnce(ctx context.Context, options pubmedSearchOptions, filters []fieldFilter) (pubmedSearchPage, error) {
 	var response struct {
 		Result *struct {
-			Count string   `json:"count"`
-			IDs   []string `json:"idlist"`
+			Count       string   `json:"count"`
+			IDs         []string `json:"idlist"`
+			Translation string   `json:"querytranslation"`
+			Errors      struct {
+				PhrasesNotFound []string `json:"phrasesnotfound"`
+			} `json:"errorlist"`
+			Warnings struct {
+				PhrasesNotFound []string `json:"quotedphrasesnotfound"`
+			} `json:"warninglist"`
 		} `json:"esearchresult"`
 	}
+	term := options.termWith(filters)
 	err := c.entrez(ctx, "esearch.fcgi", url.Values{
 		"db":       {"pubmed"},
-		"term":     {options.termWith(filters)},
+		"term":     {term},
 		"retmax":   {strconv.Itoa(options.limit)},
 		"retstart": {strconv.Itoa(options.offset)},
 	}, &response)
@@ -234,7 +277,12 @@ func (c geoClient) searchPubMedOnce(ctx context.Context, options pubmedSearchOpt
 	if err != nil || total < 0 {
 		return pubmedSearchPage{}, errors.New("NCBI PubMed returned an invalid result count")
 	}
-	page := pubmedSearchPage{Query: options, Total: total, Offset: options.offset, Results: []pubmedPaper{}}
+	page := pubmedSearchPage{Query: options, EntrezTerm: term, Translation: response.Result.Translation, Total: total, Offset: options.offset, Results: []pubmedPaper{}}
+	for _, terms := range [][]string{response.Result.Errors.PhrasesNotFound, response.Result.Warnings.PhrasesNotFound} {
+		for _, unindexed := range terms {
+			page.Warnings = append(page.Warnings, "PubMed did not find indexed term or phrase: "+unindexed)
+		}
+	}
 	ids := response.Result.IDs
 	if len(ids) == 0 {
 		return page, nil

@@ -39,7 +39,7 @@ schades flyrnai markers 127 --cluster 29 --all-genes --details
 schades flyrnai markers 127 --top 5
 ```
 
-Search by context with `--species` and `--tissue`. Optional `--stage` and `--sex` narrow the match. Schades keeps species and tissue, then drops sex, then stage, and reports `matched_with` and `relaxed`. Specific studies are preferred. If none remain and the species is Drosophila, Schades falls back to the matching Fly Cell Atlas tissue table and sets `fallback: true`. Human and mouse searches do not use that atlas. A dataset ID still looks up one table directly.
+Search by context with `--species` and `--tissue`. Schades relaxes sex, then stage, if necessary. A dataset with no reported stage remains eligible and has `stage_match: "unknown"`; it is not counted as a confirmed adult sample. `matched_with` describes the filters applied, and `relaxed` lists the ones dropped. Matching Fly Cell Atlas tissue datasets appear in `references` regardless of whether specific studies match, without downloading their marker tables. If no specific study matches the context, Fly Cell Atlas can supply fallback results (`fallback: true`). A label missing from the specific studies yields `available_specific_labels`, not a substitution from the atlas. A dataset ID still looks up one table directly.
 
 Use a [DRscDB dataset ID](https://www.flyrnai.org/tools/single_cell/web/marker_home/), not a PMID or GEO accession. For example, [127](https://www.flyrnai.org/tools/single_cell/web/show_markers/127) is the Fly Cell Atlas gut dataset, while [8](https://www.flyrnai.org/tools/single_cell/web/show_markers/8) is a separate adult midgut study. Cluster IDs are local to the dataset.
 
@@ -76,6 +76,23 @@ schades pubmed body --pmid 31915294
 
 `pubmed body` returns the public full text for one PubMed ID. It uses PMC XML when the body is available, and the public PMC page when the publisher withholds XML full text. If no public body exists, `available` is false and `body_error` says why. This command does not fetch supplements or extract marker genes.
 
+## Published marker evidence
+
+```sh
+schades pubmed markers --pmid 31915294 --cluster "ISC/EB"
+schades pubmed markers --pmid 31915294 --cluster "ISC/EB" --article article.html \
+  --supplement pnas.1916820117.sd02.xlsx --supplement pnas.1916820117.sd07.xlsx
+```
+
+`pubmed markers` returns a paper's evidence in one JSON response. It reads the PubMed abstract, structured PMC article text and inline tables, and eligible article attachments from [PMC's programmatic distribution services](https://pmc.ncbi.nlm.nih.gov/tools/developers/). GEO accessions are pointers only: it does not fetch GEO files or known expression matrices.
+
+- `passages` contains text with section paths, paragraph numbers and anchors where available. Phrases such as “and so forth” flag a passage as `partial`. Prose is kept for interpretation, not classified into marker lists by proximity.
+- `clusters` separates explicitly labeled `identification_markers`, `enriched_genes`, and `statistical_markers`. Computed lists without gene-level statistics are separate. The original cells, sheet/table, row, column, and statistic strings are preserved. `--cluster` matches the whole published label, including case: `ISC/EB`, `ISC`, `EB`, and `ISCEB` are not merged. Contexts and sources stay separate.
+- `review` contains tables without a supported, explicit label/marker schema. For example, a workbook sheet named `ISCEB` is available for inspection but is not assumed to be a result for `ISC/EB`. Use `--review-rows N` to change the preview size per table (default 200, or `0` for inventory only). This does not limit typed marker rows.
+- `sources` lists what was read, unavailable, blocked, unsupported, or limited, with source URLs or local paths and SHA-256 digests of retrieved payloads. Missing sources or empty groups are not evidence that the paper lacks markers. `coverage: "partial"` means the packet is for evidence review, not an exhaustive marker extraction.
+
+Supported supplements are XLSX, CSV and TSV, including those in table ZIPs. For files not distributed by PMC, repeat `--supplement PATH` with copies obtained from the publisher. Use `--article PATH` to replace the remote body with local JATS XML, saved PMC HTML, or UTF-8 text. All local files are marked `user_supplied` and are not independently verified against the PMID; embedded article IDs that conflict are rejected. PDFs are reported but not parsed.
+
 ## NCBI PubMed
 
 ```sh
@@ -85,6 +102,8 @@ schades pubmed search --name "Claire Hu" --affiliation Harvard --limit 10
 ```
 
 `pubmed search` looks up papers by author name, title, keyword, PubMed ID, abstract, journal, affiliation, MeSH term, DOI, or year. Combine flags to narrow the search. A multi-paper result includes the abstract, authors, journal, publication date, DOI, linked GEO accessions, and file URLs. `--limit` is 1–50 (default 10). Pass the returned `next_offset` as `--offset` to fetch the next page.
+
+Title and keyword searches require their search terms in the title or PubMed text-word field, respectively, without requiring the terms to be adjacent. Common connective stopwords are omitted from multiword searches; keyword searches preserve capitalized terms. `entrez_term` and `query_translation` show what Schades sent and how PubMed interpreted it.
 
 `pubmed search --pmid` is the one-paper lookup. It also returns the paper body, GEO sample details, and the contents of small metadata files such as metadata tables, the codebook, Series Matrix, and SOFT. Large data files such as count matrices stay as URLs. Nothing is saved to disk. A paper with no GEO deposit still returns its publication details and an empty `datasets` array.
 

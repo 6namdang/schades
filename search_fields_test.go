@@ -34,9 +34,9 @@ func TestStructuredSearchRelaxation(t *testing.T) {
 				}
 			case "pubmed":
 				switch query.Get("term") {
-				case `"single cell"[tw] AND "Drosophila melanogaster"[tw] AND "midgut"[tw] AND "adult"[tw] AND "female"[tw]`:
+				case `"single"[tw] AND "cell"[tw] AND "Drosophila melanogaster"[tw] AND "midgut"[tw] AND "adult"[tw] AND "female"[tw]`:
 					fmt.Fprint(w, `{"esearchresult":{"count":"0","idlist":[]}}`)
-				case `"single cell"[tw] AND "Drosophila melanogaster"[tw] AND "midgut"[tw] AND "adult"[tw]`:
+				case `"single"[tw] AND "cell"[tw] AND "Drosophila melanogaster"[tw] AND "midgut"[tw] AND "adult"[tw]`:
 					fmt.Fprint(w, `{"esearchresult":{"count":"1","idlist":["31915294"]}}`)
 				default:
 					t.Errorf("unexpected PubMed term: %q", query.Get("term"))
@@ -125,4 +125,15 @@ func TestStructuredSearchRelaxation(t *testing.T) {
 			t.Fatalf("incomplete structured search should fail: %q %q %d", out.String(), errOut.String(), code)
 		}
 	})
+}
+
+func TestPubMedTitleAndKeywordsScopeEveryTerm(t *testing.T) {
+	o, err := parsePubMedSearch([]string{"--title", "A cell atlas of the adult Drosophila midgut.", "--keyword", "stem AND enteroblast", "--doi", "10.1073/pnas.1916820117"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `"cell"[ti] AND "atlas"[ti] AND "adult"[ti] AND "Drosophila"[ti] AND "midgut."[ti] AND "stem"[tw] AND "AND"[tw] AND "enteroblast"[tw] AND "10.1073/pnas.1916820117"[aid]`
+	if got := o.term(); got != want {
+		t.Fatalf("got %s; want %s", got, want)
+	}
 }

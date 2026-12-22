@@ -89,25 +89,10 @@ func flyResultIDs(data map[string]any) []string {
 }
 
 func TestFlyRNAiSearchPrefersSpecificStudyAfterDroppingSex(t *testing.T) {
-	code, out, stderr := flySearchFixture().run("--species", "Drosophila melanogaster", "--tissue", "midgut", "--stage", "adult", "--sex", "female", "--top", "1")
-	if code != 0 {
-		t.Fatal(stderr)
-	}
-	data := decodeFlySearch(t, out)
-	if data["fallback"] != false || strings.Join(flyResultIDs(data), ",") != "4" {
-		t.Fatal(out)
-	}
-	if strings.Join(toStrings(data["relaxed"]), ",") != "sex" || strings.Contains(out, `"dataset_id":"127"`) {
-		t.Fatal(out)
-	}
-	genes := data["results"].([]any)[0].(map[string]any)["clusters"].([]any)[0].(map[string]any)["genes"].([]any)
-	if len(genes) != 1 || genes[0] != "pros" {
-		t.Fatal(out)
-	}
-}
-
-func TestFlyRNAiSearchDropsUnknownStageWithoutUsingAtlas(t *testing.T) {
-	code, out, stderr := flySearchFixture().run("--species", "Drosophila", "--tissue", "midgut", "--stage", "50 day", "--sex", "female", "--top", "1")
+	pages := flySearchFixture()
+	delete(pages, flyTestRoot+"show_markers/127")
+	delete(pages, flyTestRoot+"show_markers_table/127/29/NULL")
+	code, out, stderr := pages.run("--species", "Drosophila melanogaster", "--tissue", "midgut", "--stage", "adult", "--sex", "female", "--top", "1")
 	if code != 0 {
 		t.Fatal(stderr)
 	}
@@ -115,7 +100,48 @@ func TestFlyRNAiSearchDropsUnknownStageWithoutUsingAtlas(t *testing.T) {
 	if data["fallback"] != false || strings.Join(flyResultIDs(data), ",") != "4,8" {
 		t.Fatal(out)
 	}
-	if strings.Join(toStrings(data["relaxed"]), ",") != "sex,stage" {
+	if strings.Join(toStrings(data["relaxed"]), ",") != "sex" {
+		t.Fatal(out)
+	}
+	refs := data["references"].([]any)
+	if len(refs) != 1 || refs[0].(map[string]any)["dataset_id"] != "127" || refs[0].(map[string]any)["clusters"] != nil {
+		t.Fatal(out)
+	}
+	for i, want := range []string{"match", "unknown"} {
+		if got := data["results"].([]any)[i].(map[string]any)["stage_match"]; got != want {
+			t.Fatalf("stage status %v; want %s: %s", got, want, out)
+		}
+	}
+	genes := data["results"].([]any)[0].(map[string]any)["clusters"].([]any)[0].(map[string]any)["genes"].([]any)
+	if len(genes) != 1 || genes[0] != "pros" {
+		t.Fatal(out)
+	}
+}
+
+func TestFlyRNAiUnknownStageDoesNotAdmitKnownMismatch(t *testing.T) {
+	code, out, stderr := flySearchFixture().run("--species", "Drosophila", "--tissue", "midgut", "--stage", "50 day", "--sex", "female", "--top", "1")
+	if code != 0 {
+		t.Fatal(stderr)
+	}
+	data := decodeFlySearch(t, out)
+	if data["fallback"] != false || strings.Join(flyResultIDs(data), ",") != "8" {
+		t.Fatal(out)
+	}
+	if strings.Join(toStrings(data["relaxed"]), ",") != "sex" {
+		t.Fatal(out)
+	}
+}
+
+func TestFlyRNAiRelaxesStageWhenAllStagesConflict(t *testing.T) {
+	pages := flySearchFixture()
+	pages[flyTestRoot+"show_markers/8"] = strings.Replace(pages[flyTestRoot+"show_markers/8"], "stage: ", "stage: Adult", 1)
+	code, out, stderr := pages.run("--species", "Drosophila", "--tissue", "midgut", "--stage", "larva", "--top", "1")
+	if code != 0 {
+		t.Fatal(stderr)
+	}
+	data := decodeFlySearch(t, out)
+	if strings.Join(flyResultIDs(data), ",") != "4,8" || strings.Join(toStrings(data["relaxed"]), ",") != "stage" ||
+		data["results"].([]any)[0].(map[string]any)["stage_match"] != "mismatch" {
 		t.Fatal(out)
 	}
 }
@@ -130,6 +156,18 @@ func TestFlyRNAiSearchFallsBackToTissueAtlas(t *testing.T) {
 		t.Fatal(out)
 	}
 	if !strings.Contains(strings.Join(toStrings(data["mismatches"]), ","), "sex") {
+		t.Fatal(out)
+	}
+}
+
+func TestFlyRNAiWholeBodyFallbackDoesNotClaimTissueMatch(t *testing.T) {
+	code, out, stderr := flySearchFixture().run("--species", "Drosophila", "--tissue", "unknown-tissue", "--stage", "adult", "--top", "1")
+	if code != 0 {
+		t.Fatal(stderr)
+	}
+	data := decodeFlySearch(t, out)
+	if data["fallback"] != true || strings.Join(flyResultIDs(data), ",") != "122" ||
+		strings.Join(toStrings(data["matched_with"]), ",") != "species" || strings.Join(toStrings(data["relaxed"]), ",") != "stage,tissue" {
 		t.Fatal(out)
 	}
 }
@@ -154,8 +192,12 @@ func TestFlyRNAiSearchMatchesAgingSubset(t *testing.T) {
 
 func TestFlyRNAiSearchDoesNotFallbackWhenSpecificLabelsDiffer(t *testing.T) {
 	code, out, stderr := flySearchFixture().run("--species", "Drosophila", "--tissue", "midgut", "--stage", "adult", "--sex", "female", "--cell-type", "intestinal stem cell", "--top", "1")
-	if code != 1 || out != "" || !strings.Contains(stderr, "enteroendocrine cell") || strings.Contains(stderr, "Fly Cell Atlas") {
-		t.Fatalf("specific study should win over atlas label fallback: %d %s %s", code, out, stderr)
+	if code != 0 || !strings.Contains(out, "enteroendocrine cell") || !strings.Contains(out, `"dataset_id":"127"`) {
+		t.Fatalf("show available labels and the reference without substituting its genes: %d %s %s", code, out, stderr)
+	}
+	data := decodeFlySearch(t, out)
+	if data["fallback"] != false || len(flyResultIDs(data)) != 0 {
+		t.Fatal(out)
 	}
 }
 
