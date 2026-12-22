@@ -30,17 +30,18 @@ var markerGSE = regexp.MustCompile(`\bGSE[1-9][0-9]*\b`)
 var markerMatrix = regexp.MustCompile(`(?i)\b(raw.counts?|count.matrix|expression.matrix|gene.by.cell|counts?)\b`)
 
 type markerPacket struct {
-	PMID       string          `json:"pmid"`
-	PMCID      string          `json:"pmcid,omitempty"`
-	Title      string          `json:"title,omitempty"`
-	Cluster    string          `json:"cluster_filter,omitempty"`
-	Coverage   string          `json:"coverage"`
-	Sources    []markerSource  `json:"sources"`
-	Passages   []markerPassage `json:"passages"`
-	Clusters   []markerCluster `json:"clusters"`
-	Review     []markerReview  `json:"review"`
-	GEO        []markerPointer `json:"geo_accessions"`
-	reviewRows int
+	PMID         string          `json:"pmid"`
+	PMCID        string          `json:"pmcid,omitempty"`
+	Title        string          `json:"title,omitempty"`
+	Cluster      string          `json:"cluster_filter,omitempty"`
+	Coverage     string          `json:"coverage"`
+	Sources      []markerSource  `json:"sources"`
+	Passages     []markerPassage `json:"passages"`
+	Clusters     []markerCluster `json:"clusters"`
+	Review       []markerReview  `json:"review"`
+	GEO          []markerPointer `json:"geo_accessions"`
+	reviewRows   int
+	observeTable func(string, markerTable)
 }
 
 type markerPointer struct {
@@ -132,9 +133,14 @@ func runPubMedMarkers(ctx context.Context, args []string, out io.Writer, client 
 }
 
 func (c geoClient) pubmedMarkers(ctx context.Context, pmid, cluster, localArticle string, localSupplements []string, reviewRows int) (*markerPacket, error) {
+	return c.buildMarkerPacket(ctx, pmid, cluster, localArticle, localSupplements, reviewRows, true, nil)
+}
+
+func (c geoClient) buildMarkerPacket(ctx context.Context, pmid, cluster, localArticle string, localSupplements []string, reviewRows int, linkGEO bool, observeTable func(string, markerTable)) (*markerPacket, error) {
 	p := &markerPacket{
 		PMID: pmid, Cluster: cluster, Coverage: "partial", Sources: []markerSource{},
 		Passages: []markerPassage{}, Clusters: []markerCluster{}, Review: []markerReview{}, GEO: []markerPointer{}, reviewRows: reviewRows,
+		observeTable: observeTable,
 	}
 	i := p.source(markerSource{Kind: "abstract", Origin: "pubmed", URL: "https://pubmed.ncbi.nlm.nih.gov/" + pmid + "/"})
 	abstractXML, abstractErr := c.entrezXML(ctx, "efetch.fcgi", url.Values{"db": {"pubmed"}, "id": {pmid}, "rettype": {"abstract"}, "retmode": {"xml"}})
@@ -192,7 +198,9 @@ func (c geoClient) pubmedMarkers(ctx context.Context, pmid, cluster, localArticl
 		}
 	}
 	c.markerSupplements(ctx, p, cloud, local.attachments, localSupplements)
-	c.markerGEOLinks(ctx, p)
+	if linkGEO {
+		c.markerGEOLinks(ctx, p)
+	}
 	for _, passage := range p.Passages {
 		for _, accession := range markerGSE.FindAllString(passage.Text, -1) {
 			p.addGEO(accession, passage.Source)
@@ -224,10 +232,17 @@ func (p *markerPacket) addArticle(index int, article markerArticle) {
 func (c geoClient) remoteMarkerArticle(ctx context.Context, p *markerPacket, pmcNumericID string, cloud markerCloud) markerArticle {
 	page := strings.TrimRight(c.pmc, "/") + "/articles/" + p.PMCID + "/"
 	var metadata markerArticle
-	accept := func(i int, data []byte, err error) bool {
+	accept := func(i int, data []byte, err error, html bool) bool {
 		var article markerArticle
 		if err == nil {
-			article, err = parseMarkerArticle(data, p.Sources[i].ID)
+			if html {
+				article, err = markerHTMLArticle(data, p.Sources[i].ID)
+				if err == nil && article.pmid == "" && article.pmcid == "" {
+					err = errors.New("PMC HTML contains no article identifiers")
+				}
+			} else {
+				article, err = parseMarkerArticle(data, p.Sources[i].ID)
+			}
 			if err == nil && ((article.pmid != "" && article.pmid != p.PMID) || (article.pmcid != "" && article.pmcid != p.PMCID)) {
 				err = errors.New("article identifiers do not match the requested paper")
 				article = markerArticle{}
@@ -244,14 +259,19 @@ func (c geoClient) remoteMarkerArticle(ctx context.Context, p *markerPacket, pmc
 		address := cloud.url(cloud.article)
 		i := p.source(markerSource{Kind: "article", Origin: "pmc_cloud", URL: address, Name: path.Base(cloud.article)})
 		data, err := c.getMarkerFile(ctx, address, markerFileLimit)
-		if accept(i, data, err) {
+		if accept(i, data, err, false) {
 			return metadata
 		}
 	}
 	query := url.Values{"db": {"pmc"}, "id": {pmcNumericID}, "retmode": {"xml"}}
 	i := p.source(markerSource{Kind: "article", Origin: "pmc_eutils", URL: c.eutils + "/efetch.fcgi?" + query.Encode(), Href: page})
 	data, err := c.entrezXML(ctx, "efetch.fcgi", query)
-	accept(i, data, err)
+	if accept(i, data, err, false) || c.pmc == "" {
+		return metadata
+	}
+	i = p.source(markerSource{Kind: "article", Origin: "pmc_html", URL: page})
+	data, err = c.getMarkerFile(ctx, page, markerFileLimit)
+	accept(i, data, err, true)
 	return metadata
 }
 
@@ -358,23 +378,22 @@ func (c geoClient) markerSupplements(ctx context.Context, p *markerPacket, cloud
 		objects[path.Base(obj.Key)] = append(objects[path.Base(obj.Key)], obj)
 	}
 	seen := map[string]bool{}
+	remoteRead := map[string]bool{}
+	references := map[string]markerSource{}
 	remaining := int64(markerDownloadLimit)
 	decodeBudget := int64(markerDecodeLimit)
 	readCount := 0
-	addRemote := func(s markerSource, obj markerCloudObject) {
-		if obj.Key != "" {
-			s.URL, s.Origin = cloud.url(obj.Key), "pmc_cloud"
-		}
+	addRemote := func(s markerSource, size int64) {
 		switch {
 		case markerMatrixName(s.Name):
 			s.Status, s.Reason = "skipped", "filename indicates counts or an expression matrix"
 		case !markerSupported(s.Name):
 			s.Status, s.Reason = "unsupported", "not a supported table or table archive"
-		case obj.Key == "":
+		case s.URL == "":
 			s.Status, s.Reason = "unavailable", "published attachment is not available in the PMC Cloud inventory"
 		case strings.EqualFold(path.Ext(s.Name), ".zip") && !strings.Contains(strings.ToLower(s.Name+" "+s.Label), "table"):
 			s.Status, s.Reason = "unsupported", "remote ZIP is not identified as a table archive"
-		case obj.Size > min(markerFileLimit, remaining) || remaining <= 0 || readCount >= markerMaxAttachments || decodeBudget <= 0:
+		case size > min(markerFileLimit, remaining) || remaining <= 0 || readCount >= markerMaxAttachments || decodeBudget <= 0:
 			s.Status, s.Reason = "limited", "remote supplement size or fetch budget exceeded"
 		}
 		i := p.source(s)
@@ -387,7 +406,16 @@ func (c geoClient) markerSupplements(ctx context.Context, p *markerPacket, cloud
 		p.Sources[i].finish(data, err)
 		if err == nil {
 			p.readSupplement(i, data, &decodeBudget)
+			if p.Sources[i].Status == "read" {
+				remoteRead[s.Name] = true
+			}
 		}
+	}
+	addCloud := func(s markerSource, obj markerCloudObject) {
+		if obj.Key != "" {
+			s.URL, s.Origin = cloud.url(obj.Key), "pmc_cloud"
+		}
+		addRemote(s, obj.Size)
 	}
 	for _, filename := range local {
 		name := filepath.Base(filename)
@@ -428,13 +456,30 @@ func (c geoClient) markerSupplements(ctx context.Context, p *markerPacket, cloud
 			continue
 		}
 		seen[key] = true
-		addRemote(markerSource{Kind: "supplement", Origin: "article_reference", Name: name, Label: ref.label, Href: ref.href}, obj)
+		s := markerSource{Kind: "supplement", Origin: "article_reference", Name: name, Label: ref.label, Href: ref.href}
+		references[name] = s
+		addCloud(s, obj)
 	}
 	for _, obj := range cloud.files {
 		name := path.Base(obj.Key)
 		if !seen[obj.Key] && markerPossibleSupplement(name) {
-			addRemote(markerSource{Kind: "supplement", Name: name}, obj)
+			addCloud(markerSource{Kind: "supplement", Name: name}, obj)
 		}
+	}
+	needFallback := len(remoteRead) == 0
+	for name := range references {
+		needFallback = needFallback || (markerSupported(name) && !markerMatrixName(name) && !remoteRead[name])
+	}
+	if needFallback && remaining > 0 && readCount < markerMaxAttachments && decodeBudget > 0 {
+		cloudRead := remoteRead
+		remoteRead = map[string]bool{}
+		c.markerBioStudies(ctx, p, func(s markerSource, size int64) {
+			if !cloudRead[s.Name] && markerPossibleSupplement(s.Name) {
+				ref := references[s.Name]
+				s.Label, s.Href = ref.Label, ref.Href
+				addRemote(s, size)
+			}
+		})
 	}
 }
 

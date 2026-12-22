@@ -201,6 +201,9 @@ func (s markerSchema) scoped() bool {
 }
 
 func (p *markerPacket) addTable(source string, table markerTable) {
+	if p.observeTable != nil {
+		p.observeTable(source, table)
+	}
 	var schema markerSchema
 	var head map[string]string
 	var start int

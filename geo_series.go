@@ -26,6 +26,7 @@ type geoSeriesDetails struct {
 	Publications     []geoPublication    `json:"publications,omitempty"`
 	PublicationError string              `json:"publication_error,omitempty"`
 	Source           string              `json:"source_url"`
+	sampleIDs        []string
 }
 
 type geoSeriesPlatform struct {
@@ -44,6 +45,7 @@ type geoSeriesSample struct {
 	Instrument      string   `json:"instrument,omitempty"`
 	Platform        string   `json:"platform_accession,omitempty"`
 	Files           []string `json:"supplementary_files,omitempty"`
+	fields          map[string][]string
 }
 
 type geoPublication struct {
@@ -132,6 +134,7 @@ func parseSeriesSOFT(r io.Reader, acc string) (geoSeriesDetails, error) {
 				d.Institution = current.first("!Series_contact_institute")
 				d.Contributors = current.values["!Series_contributor"]
 				d.Relations = current.values["!Series_relation"]
+				d.sampleIDs = current.values["!Series_sample_id"]
 			}
 		case "^PLATFORM":
 			d.Platforms = append(d.Platforms, geoSeriesPlatform{
@@ -147,6 +150,7 @@ func parseSeriesSOFT(r io.Reader, acc string) (geoSeriesDetails, error) {
 				Instrument:      current.first("!Sample_instrument_model"),
 				Platform:        current.first("!Sample_platform_id"),
 				Files:           current.prefixed("!Sample_supplementary_file"),
+				fields:          current.values,
 			})
 		}
 	}
@@ -182,7 +186,7 @@ func parseSeriesSOFT(r io.Reader, acc string) (geoSeriesDetails, error) {
 func keepSOFTField(key string) bool {
 	switch key {
 	case "!Series_status", "!Series_submission_date", "!Series_last_update_date", "!Series_overall_design",
-		"!Series_contact_institute", "!Series_contributor", "!Series_relation", "!Platform_title",
+		"!Series_contact_institute", "!Series_contributor", "!Series_relation", "!Series_sample_id", "!Platform_title",
 		"!Platform_technology", "!Sample_title", "!Sample_library_strategy", "!Sample_instrument_model", "!Sample_platform_id":
 		return true
 	}

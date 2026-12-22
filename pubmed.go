@@ -247,6 +247,18 @@ func (c geoClient) searchPubMed(ctx context.Context, options pubmedSearchOptions
 }
 
 func (c geoClient) searchPubMedOnce(ctx context.Context, options pubmedSearchOptions, filters []fieldFilter) (pubmedSearchPage, error) {
+	page, ids, err := c.expandPubMedSearch(ctx, options, filters)
+	if err != nil || len(ids) == 0 {
+		return page, err
+	}
+	page.Results, err = c.pubmedPapers(ctx, ids)
+	if err != nil {
+		return pubmedSearchPage{}, err
+	}
+	return page, nil
+}
+
+func (c geoClient) expandPubMedSearch(ctx context.Context, options pubmedSearchOptions, filters []fieldFilter) (pubmedSearchPage, []string, error) {
 	var response struct {
 		Result *struct {
 			Count       string   `json:"count"`
@@ -268,14 +280,14 @@ func (c geoClient) searchPubMedOnce(ctx context.Context, options pubmedSearchOpt
 		"retstart": {strconv.Itoa(options.offset)},
 	}, &response)
 	if err != nil {
-		return pubmedSearchPage{}, err
+		return pubmedSearchPage{}, nil, err
 	}
 	if response.Result == nil {
-		return pubmedSearchPage{}, errors.New("NCBI PubMed returned no search result")
+		return pubmedSearchPage{}, nil, errors.New("NCBI PubMed returned no search result")
 	}
 	total, err := strconv.Atoi(response.Result.Count)
 	if err != nil || total < 0 {
-		return pubmedSearchPage{}, errors.New("NCBI PubMed returned an invalid result count")
+		return pubmedSearchPage{}, nil, errors.New("NCBI PubMed returned an invalid result count")
 	}
 	page := pubmedSearchPage{Query: options, EntrezTerm: term, Translation: response.Result.Translation, Total: total, Offset: options.offset, Results: []pubmedPaper{}}
 	for _, terms := range [][]string{response.Result.Errors.PhrasesNotFound, response.Result.Warnings.PhrasesNotFound} {
@@ -284,22 +296,14 @@ func (c geoClient) searchPubMedOnce(ctx context.Context, options pubmedSearchOpt
 		}
 	}
 	ids := response.Result.IDs
-	if len(ids) == 0 {
-		return page, nil
-	}
-	papers, err := c.pubmedPapers(ctx, ids)
-	if err != nil {
-		return pubmedSearchPage{}, err
-	}
-	page.Results = papers
-	if options.offset < total && len(ids) < total-options.offset {
+	if len(ids) > 0 && options.offset < total && len(ids) < total-options.offset {
 		next := options.offset + len(ids)
 		page.NextOffset = &next
 	}
-	return page, nil
+	return page, ids, nil
 }
 
-func (c geoClient) pubmedPapers(ctx context.Context, ids []string) ([]pubmedPaper, error) {
+func (c geoClient) pubmedCitations(ctx context.Context, ids []string) (map[string]pubmedPaper, error) {
 	var summaries struct {
 		Result map[string]json.RawMessage `json:"result"`
 	}
@@ -309,19 +313,11 @@ func (c geoClient) pubmedPapers(ctx context.Context, ids []string) ([]pubmedPape
 	}, &summaries); err != nil {
 		return nil, err
 	}
-	abstracts, err := c.pubmedAbstracts(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	links, err := c.pubmedGEOLinks(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	papers := make([]pubmedPaper, 0, len(ids))
+	papers := make(map[string]pubmedPaper, len(ids))
 	for _, id := range ids {
 		raw := summaries.Result[id]
 		if raw == nil {
-			return nil, fmt.Errorf("NCBI PubMed returned no summary for %s", id)
+			continue
 		}
 		var row struct {
 			Title     string `json:"title"`
@@ -339,7 +335,7 @@ func (c geoClient) pubmedPapers(ctx context.Context, ids []string) ([]pubmedPape
 			return nil, fmt.Errorf("invalid NCBI PubMed summary: %w", err)
 		}
 		paper := pubmedPaper{
-			PMID: id, Title: xmlPlain(row.Title), Abstract: abstracts[id],
+			PMID: id, Title: xmlPlain(row.Title),
 			Authors: []string{}, Journal: row.Journal, Published: row.Published,
 			Source:   "https://pubmed.ncbi.nlm.nih.gov/" + url.PathEscape(id) + "/",
 			Datasets: []pubmedDataset{},
@@ -355,6 +351,31 @@ func (c geoClient) pubmedPapers(ctx context.Context, ids []string) ([]pubmedPape
 				break
 			}
 		}
+		papers[id] = paper
+	}
+	return papers, nil
+}
+
+func (c geoClient) pubmedPapers(ctx context.Context, ids []string) ([]pubmedPaper, error) {
+	citations, err := c.pubmedCitations(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	abstracts, err := c.pubmedAbstracts(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	links, err := c.pubmedGEOLinks(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	papers := make([]pubmedPaper, 0, len(ids))
+	for _, id := range ids {
+		paper, ok := citations[id]
+		if !ok {
+			return nil, fmt.Errorf("NCBI PubMed returned no summary for %s", id)
+		}
+		paper.Abstract = abstracts[id]
 		datasets, err := c.pubmedDatasets(ctx, links[id])
 		if err != nil {
 			return nil, err

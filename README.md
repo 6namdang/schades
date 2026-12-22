@@ -68,6 +68,22 @@ schades pubmed search --keyword "single cell" --species "Drosophila melanogaster
 
 If that full combination returns zero matches, Schades drops sex, then stage, then tissue, and reports `matched_with` and `relaxed`. If nothing matches, it returns an empty result. The agent should still confirm organism, tissue, age, and sex with `schades geo view ACCESSION --details`.
 
+## Literature search with cited context
+
+```sh
+schades pubmed literature --species "Drosophila melanogaster" --tissue gut --stage adult --sex female --keyword "cell atlas"
+schades pubmed literature --pmid 31915294 --species "Drosophila melanogaster" --tissue gut --stage adult --sex female --cluster "ISC/EB"
+```
+
+`pubmed literature` takes structured fields from any caller and returns versioned JSON (`schema_version: "1"`). It searches PubMed, then checks the context against cited GEO sample metadata and supported study sample/cohort tables. Its match unit is a single sample/channel or a single published cohort row, not a combination of facts from different cohorts. Explicit links to the same unambiguous GSM can be reconciled, with conflicting values reported. Other prose and ambiguous tables stay available for review; a mention in the title or abstract is not verification.
+
+- `attempts` lists the actual PubMed terms, returned and inspected counts, pagination, warnings and failures. `--limit` caps results per attempt (default 5), and `--offset` applies to each attempt. `--title` discovers candidates by title without requiring context terms to be indexed; context is still verified from cohort evidence. A bounded search cannot establish that no suitable paper exists.
+- `matches` names the PMIDs and cohort IDs verified at the most specific tier reached. When no inspected cohort matches, the workflow drops sex, then age/stage. It never drops species or tissue and never substitutes an atlas. `--pmid` bypasses discovery to check one paper at the same evidence tiers.
+- `studies` keeps original citations, linked GEO accessions, update metadata, and the per-field `match`, `mismatch`, `unknown` or `conflicting` evidence. Broad or incomplete metadata does not establish exact equivalence (e.g. `gut` ≠ documented `midgut`, and `RNA-Seq` does not specify scRNA-seq versus snRNA-seq). Recognized age ranges must fully contain the documented sample range to match. For mixtures, partial overlap is not an exact match.
+- `--evidence` embeds the paper's marker packet. `--cluster` filters its typed evidence by the exact published label and implies `--evidence`. Local `--article` and `--supplement` inputs require `--pmid`; any sample/cohort metadata found in them is marked review-only, since the files are user supplied. Citation links and source statuses remain available when an attachment is blocked.
+
+This workflow never fetches GEO expression files, assigns cell types, or calls an LLM. Use the existing `pubmed search` for bibliographic queries where cited sample matching is not needed.
+
 ## Paper body
 
 ```sh
@@ -84,7 +100,7 @@ schades pubmed markers --pmid 31915294 --cluster "ISC/EB" --article article.html
   --supplement pnas.1916820117.sd02.xlsx --supplement pnas.1916820117.sd07.xlsx
 ```
 
-`pubmed markers` returns a paper's evidence in one JSON response. It reads the PubMed abstract, structured PMC article text and inline tables, and eligible article attachments from [PMC's programmatic distribution services](https://pmc.ncbi.nlm.nih.gov/tools/developers/). GEO accessions are pointers only: it does not fetch GEO files or known expression matrices.
+`pubmed markers` returns a paper's evidence in one JSON response. It reads the PubMed abstract, structured PMC article text and inline tables, or public PMC HTML passages when structured full text is missing. It reads eligible attachments from [PMC's programmatic distribution services](https://pmc.ncbi.nlm.nih.gov/tools/developers/) and checks the linked [EMBL-EBI BioStudies](https://www.ebi.ac.uk/biostudies/) submission when PMC Cloud lacks readable tables. GEO accessions are pointers only: it does not fetch GEO files or known expression matrices.
 
 - `passages` contains text with section paths, paragraph numbers and anchors where available. Phrases such as “and so forth” flag a passage as `partial`. Prose is kept for interpretation, not classified into marker lists by proximity.
 - `clusters` separates explicitly labeled `identification_markers`, `enriched_genes`, and `statistical_markers`. Computed lists without gene-level statistics are separate. The original cells, sheet/table, row, column, and statistic strings are preserved. `--cluster` matches the whole published label, including case: `ISC/EB`, `ISC`, `EB`, and `ISCEB` are not merged. Contexts and sources stay separate.

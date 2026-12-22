@@ -33,6 +33,11 @@ const geoUsage = `Usage:
   schades pubmed body --pmid ID
   schades pubmed markers --pmid ID [--cluster LABEL] [--article PATH] [--supplement PATH ...]
                          [--review-rows N]
+  schades pubmed literature --species NAME --tissue NAME [--stage TEXT] [--sex TEXT]
+                            [--keyword TEXT | --title TEXT | --pmid ID] [--limit N] [--offset N]
+                            [--assay TEXT] [--disease TEXT] [--perturbation TEXT]
+                            [--evidence] [--cluster LABEL] [--article PATH] [--supplement PATH ...]
+                            [--review-rows N]
 
 FlyRNAi: precomputed DRscDB marker tables, no expression matrix. Default:
 first 10 genes per cluster in source order, all clusters unless filtered.
@@ -55,6 +60,8 @@ body, GEO sample details, and small metadata file contents.
 pubmed body returns the public full text for one PMID when PMC provides it.
 pubmed markers returns cited article passages and supplement evidence with
 explicit source coverage. GEO accessions are pointers only.
+pubmed literature verifies context from cited sample/cohort records. It
+relaxes sex, then stage, but never substitutes species or tissue.
 query checks extracted species, tissue, stage, and sex before search.
 Structured search requires species and tissue. If a full field set returns
 zero matches, search drops sex, then stage, then tissue, and reports that.
@@ -72,13 +79,15 @@ func main() {
 		return nil
 	}}
 	code := runCLI(ctx, os.Args[1:], os.Stdout, os.Stderr, geoClient{
-		http:     client,
-		eutils:   "https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
-		ftp:      "https://ftp.ncbi.nlm.nih.gov/geo",
-		pmc:      "https://pmc.ncbi.nlm.nih.gov",
-		pmcCloud: "https://pmc-oa-opendata.s3.amazonaws.com",
-		email:    os.Getenv("NCBI_EMAIL"),
-		apiKey:   os.Getenv("NCBI_API_KEY"),
+		http:          client,
+		eutils:        "https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
+		ftp:           "https://ftp.ncbi.nlm.nih.gov/geo",
+		pmc:           "https://pmc.ncbi.nlm.nih.gov",
+		pmcCloud:      "https://pmc-oa-opendata.s3.amazonaws.com",
+		bioStudies:    "https://www.ebi.ac.uk/biostudies/api/v1/studies",
+		bioStudiesFTP: "https://ftp.ebi.ac.uk/pub/databases/biostudies",
+		email:         os.Getenv("NCBI_EMAIL"),
+		apiKey:        os.Getenv("NCBI_API_KEY"),
 	})
 	stop()
 	os.Exit(code)
@@ -281,8 +290,11 @@ func runPubMedBody(ctx context.Context, args []string, out, stderr io.Writer, cl
 }
 
 func runPubMed(ctx context.Context, args []string, out, stderr io.Writer, client geoClient, fail func(int, error) int) int {
+	if len(args) > 0 && args[0] == "literature" {
+		return runLiterature(ctx, args[1:], out, client, fail)
+	}
 	if len(args) == 0 || (args[0] != "search" && args[0] != "body" && args[0] != "markers") {
-		return fail(2, errors.New("expected pubmed search, body or markers; run schades --help"))
+		return fail(2, errors.New("expected pubmed search, body, markers, or literature; run schades --help"))
 	}
 	if args[0] == "body" {
 		return runPubMedBody(ctx, args[1:], out, stderr, client, fail)
