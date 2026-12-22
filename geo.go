@@ -29,6 +29,7 @@ type geoClient struct {
 	pmcCloud      string
 	bioStudies    string
 	bioStudiesFTP string
+	atlas         string
 	email         string
 	apiKey        string
 }

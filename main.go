@@ -33,6 +33,8 @@ const geoUsage = `Usage:
   schades pubmed body --pmid ID
   schades pubmed markers --pmid ID [--cluster LABEL] [--article PATH] [--supplement PATH ...]
                          [--review-rows N]
+  schades pubmed claims --pmid ID [--pmid ID ...] [--cluster LABEL] [--gene SYMBOL_OR_ID]
+                        [--kind TYPE] [--tissue NAME] [--review-text PHRASE] [--limit N] [--offset N]
   schades pubmed literature --species NAME --tissue NAME [--stage TEXT] [--sex TEXT]
                             [--keyword TEXT | --title TEXT | --pmid ID] [--limit N] [--offset N]
                             [--assay TEXT] [--disease TEXT] [--perturbation TEXT]
@@ -60,6 +62,7 @@ body, GEO sample details, and small metadata file contents.
 pubmed body returns the public full text for one PMID when PMC provides it.
 pubmed markers returns cited article passages and supplement evidence with
 explicit source coverage. GEO accessions are pointers only.
+pubmed claims returns source-verified gene claims in versioned JSON.
 pubmed literature verifies context from cited sample/cohort records. It
 relaxes sex, then stage, but never substitutes species or tissue.
 query checks extracted species, tissue, stage, and sex before search.
@@ -86,6 +89,7 @@ func main() {
 		pmcCloud:      "https://pmc-oa-opendata.s3.amazonaws.com",
 		bioStudies:    "https://www.ebi.ac.uk/biostudies/api/v1/studies",
 		bioStudiesFTP: "https://ftp.ebi.ac.uk/pub/databases/biostudies",
+		atlas:         "https://asap.epfl.ch",
 		email:         os.Getenv("NCBI_EMAIL"),
 		apiKey:        os.Getenv("NCBI_API_KEY"),
 	})
@@ -293,8 +297,11 @@ func runPubMed(ctx context.Context, args []string, out, stderr io.Writer, client
 	if len(args) > 0 && args[0] == "literature" {
 		return runLiterature(ctx, args[1:], out, client, fail)
 	}
+	if len(args) > 0 && args[0] == "claims" {
+		return runPubMedClaims(ctx, args[1:], out, client, fail)
+	}
 	if len(args) == 0 || (args[0] != "search" && args[0] != "body" && args[0] != "markers") {
-		return fail(2, errors.New("expected pubmed search, body, markers, or literature; run schades --help"))
+		return fail(2, errors.New("expected pubmed search, body, markers, claims, or literature; run schades --help"))
 	}
 	if args[0] == "body" {
 		return runPubMedBody(ctx, args[1:], out, stderr, client, fail)

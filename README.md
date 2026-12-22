@@ -109,6 +109,21 @@ schades pubmed markers --pmid 31915294 --cluster "ISC/EB" --article article.html
 
 Supported supplements are XLSX, CSV and TSV, including those in table ZIPs. For files not distributed by PMC, repeat `--supplement PATH` with copies obtained from the publisher. Use `--article PATH` to replace the remote body with local JATS XML, saved PMC HTML, or UTF-8 text. All local files are marked `user_supplied` and are not independently verified against the PMID; embedded article IDs that conflict are rejected. PDFs are reported but not parsed.
 
+## Source-verified marker claims
+
+```sh
+schades pubmed claims --pmid 31915294 --cluster "ISC/EB" --gene Dl
+schades pubmed claims --pmid 35239393 --cluster "enteroendocrine cell" --kind curator_annotation_support
+schades pubmed claims --pmid 37319212 --cluster "indirect flight muscle" --kind expression_change
+```
+
+`pubmed claims` returns a compact, versioned JSON index of individual claims across up to ten `--pmid` arguments. It reads supported sources without uploading prompts or downloading expression matrices. Filters for `--cluster` and `--gene` match the exact published label and symbol or recorded gene ID; `--tissue` only matches explicitly documented context. Use `--limit` (default 100, max 5000) and `--offset` to page through matching claims.
+
+- Explicitly scoped source tables provide `identification_marker`, `enriched_gene`, `statistical_marker`, and `computed_marker` claims. Assignment and enrichment are never inferred from rank. Each claim provides a stable ID for the same source content and locator, plus a URL, source digest, and table cell, article passage, or JSON field.
+- Versioned source bindings add reviewed coverage: Hung et al.'s Dataset S7 workbook binds its published labels to the correct tabs (e.g. `ISCEB` → `ISC/EB`); an unreviewed workbook version is not interpreted. Fly Cell Atlas ASAP gut records provide `curator_annotation_support` for the reviewed enteroendocrine category in both atlas variants; they are not publisher Table S2 or computed DRscDB ranks. The Aging Fly Cell Atlas binding verifies the two adjacent indirect-flight-muscle sentences before emitting the illustrative `expression_change` claims.
+- When a cluster, gene or `--review-text` phrase is given, `studies[].review_passages` can return up to five cited passages matching all supplied terms. `--review-text` affects these passages only. This is literal matching, not verification of the claim, tissue, or comparison in the paragraph. Passages are never counted as claims.
+- Coverage is deliberately partial. Unbound prose and worksheets remain inspectable through `pubmed markers`; an empty result is not proof of no evidence. The index does not discover, merge, or assign new cell identities.
+
 ## NCBI PubMed
 
 ```sh
