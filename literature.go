@@ -38,6 +38,7 @@ type literatureResult struct {
 type literatureAttempt struct {
 	Term        string   `json:"entrez_term,omitempty"`
 	Translation string   `json:"query_translation,omitempty"`
+	Sort        string   `json:"sort"`
 	Discovery   string   `json:"discovery,omitempty"`
 	Filters     []string `json:"filters"`
 	Relaxed     []string `json:"relaxed,omitempty"`
@@ -170,6 +171,53 @@ func citedLiteratureMatches(studies []literatureStudy, filters []fieldFilter) []
 	return matches
 }
 
+func literatureDiscoveryTerm(search pubmedSearchOptions, filters []fieldFilter) string {
+	var clauses []string
+	if term := search.term(); term != "" {
+		clauses = append(clauses, term)
+	}
+	for _, field := range filters {
+		terms := splitMixture(field.value)
+		add := func(value string) {
+			if !slices.ContainsFunc(terms, func(term string) bool { return strings.EqualFold(value, term) }) {
+				terms = append(terms, value)
+			}
+		}
+		// Indexed search terms widen discovery only. Original fields are
+		// still checked at their full resolution against cohort evidence.
+		for _, value := range literatureValues(field.name, field.value) {
+			switch field.name {
+			case "species":
+				switch value {
+				case "drosophila melanogaster":
+					add("Drosophila melanogaster")
+					add("Drosophila")
+				case "homo sapiens":
+					add("Homo sapiens")
+					add("human")
+				case "mus musculus":
+					add("Mus musculus")
+					add("mouse")
+				}
+			case "tissue":
+				switch value {
+				case "gut", "intestine":
+					add("gut")
+					add("midgut")
+					add("hindgut")
+					add("foregut")
+					add("intestine")
+				case "malpighian tubule":
+					add("Malpighian tubule")
+					add("Malpighian tubules")
+				}
+			}
+		}
+		clauses = append(clauses, quoteOR(terms, "tw"))
+	}
+	return strings.Join(clauses, " AND ")
+}
+
 func (c geoClient) literature(ctx context.Context, options literatureOptions) (*literatureResult, error) {
 	target := options.search.fields
 	result := &literatureResult{
@@ -214,9 +262,11 @@ func (c geoClient) literature(ctx context.Context, options literatureOptions) (*
 			}
 		}
 		for i, step := range plan {
-			page, ids, err := c.expandPubMedSearch(ctx, options.search, step.filters)
+			const sortOrder = "relevance"
+			term := literatureDiscoveryTerm(options.search, step.filters)
+			page, ids, err := c.pubmedSearchIDs(ctx, options.search, term, sortOrder)
 			a := literatureAttempt{
-				Term: options.search.termWith(step.filters), Translation: page.Translation,
+				Term: term, Translation: page.Translation, Sort: sortOrder,
 				Filters: filterNames(step.filters), Total: page.Total,
 				Returned: len(ids), NextOffset: page.NextOffset, Warnings: page.Warnings,
 			}

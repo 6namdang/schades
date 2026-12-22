@@ -259,6 +259,10 @@ func (c geoClient) searchPubMedOnce(ctx context.Context, options pubmedSearchOpt
 }
 
 func (c geoClient) expandPubMedSearch(ctx context.Context, options pubmedSearchOptions, filters []fieldFilter) (pubmedSearchPage, []string, error) {
+	return c.pubmedSearchIDs(ctx, options, options.termWith(filters), "")
+}
+
+func (c geoClient) pubmedSearchIDs(ctx context.Context, options pubmedSearchOptions, term, sortOrder string) (pubmedSearchPage, []string, error) {
 	var response struct {
 		Result *struct {
 			Count       string   `json:"count"`
@@ -272,13 +276,16 @@ func (c geoClient) expandPubMedSearch(ctx context.Context, options pubmedSearchO
 			} `json:"warninglist"`
 		} `json:"esearchresult"`
 	}
-	term := options.termWith(filters)
-	err := c.entrez(ctx, "esearch.fcgi", url.Values{
+	params := url.Values{
 		"db":       {"pubmed"},
 		"term":     {term},
 		"retmax":   {strconv.Itoa(options.limit)},
 		"retstart": {strconv.Itoa(options.offset)},
-	}, &response)
+	}
+	if sortOrder != "" {
+		params.Set("sort", sortOrder)
+	}
+	err := c.entrez(ctx, "esearch.fcgi", params, &response)
 	if err != nil {
 		return pubmedSearchPage{}, nil, err
 	}

@@ -166,7 +166,8 @@ func literatureValues(field, raw string) []string {
 }
 
 func literatureCompare(field, want, got string) string {
-	if literatureUnknown(want) || literatureUnknown(got) {
+	if slices.ContainsFunc(strings.Split(want, ","), literatureUnknown) ||
+		slices.ContainsFunc(strings.Split(got, ","), literatureUnknown) {
 		return "unknown"
 	}
 	a, b := literatureValues(field, want), literatureValues(field, got)

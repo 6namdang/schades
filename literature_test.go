@@ -15,14 +15,17 @@ import (
 )
 
 func TestLiteratureVerifiesCohortsBeforeRelaxing(t *testing.T) {
-	const full = `"Drosophila melanogaster"[tw] AND "midgut"[tw] AND "adult"[tw] AND "female"[tw]`
-	const relaxed = `"Drosophila melanogaster"[tw] AND "midgut"[tw] AND "adult"[tw]`
+	const full = `("Drosophila melanogaster"[tw] OR "Drosophila"[tw]) AND "midgut"[tw] AND "adult"[tw] AND "female"[tw]`
+	const relaxed = `("Drosophila melanogaster"[tw] OR "Drosophila"[tw]) AND "midgut"[tw] AND "adult"[tw]`
 	var attempts []string
 	var sampleReads int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		switch {
 		case r.URL.Path == "/esearch.fcgi" && q.Get("db") == "pubmed":
+			if q.Get("sort") != "relevance" {
+				t.Errorf("expected a relevance-ranked PubMed page: %s", q.Encode())
+			}
 			term := q.Get("term")
 			attempts = append(attempts, term)
 			switch term {
@@ -213,6 +216,9 @@ func TestLiteratureConflictingSampleEvidenceIsNotExact(t *testing.T) {
 	}
 	if got := literatureCompare("assay", "snRNA-seq", "single-cell RNA-seq"); got != "mismatch" {
 		t.Fatalf("different assay modalities must not match: %s", got)
+	}
+	if got := literatureCompare("sex", "female,unknown", "female"); got != "unknown" {
+		t.Fatalf("a partially unknown mixture cannot establish equivalence: %s", got)
 	}
 }
 
