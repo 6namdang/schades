@@ -1,6 +1,0 @@
----
-description: Push completed schades code changes to GitHub
-alwaysApply: true
----
-
-After verifying completed code changes in this repository, commit the in-scope changes and push them to the GitHub source repository unless the user asks otherwise. Confirm the remote received the commit and report any push blocker.
