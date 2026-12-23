@@ -11,4 +11,6 @@ for os in linux darwin windows; do
     CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -buildvcs=false -o "$asset" .
   done
 done
-cp install.sh install.ps1 dist/
+cp install.sh install.ps1 LICENSE dist/
+cp "$(go env GOROOT)/LICENSE" dist/LICENSE-Go.txt
+cp "$(go list -m -f '{{.Dir}}' golang.org/x/net)/LICENSE" dist/LICENSE-x-net.txt

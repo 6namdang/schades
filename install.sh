@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-base_url=${SCHADES_RELEASE_URL:-https://github.com/6namdang/schades-releases/releases/latest/download}
+base_url=${SCHADES_RELEASE_URL:-https://github.com/6namdang/schades/releases/latest/download}
 
 case "$(uname -s)" in
   Linux) platform=linux ;;

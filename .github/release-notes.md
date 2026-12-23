@@ -1,25 +1,39 @@
+scHades is now [open source under the MIT License](https://github.com/6namdang/schades/blob/main/LICENSE). This release is the first published directly from the source repository.
+
+- `pubmed literature` searches by biological context and reports which fields are supported by cited cohort evidence.
+- `pubmed markers` retrieves article passages and supplement evidence with source coverage.
+- `pubmed claims` returns source-verified gene claims in versioned JSON, keeping assignment, statistical evidence, and review passages separate.
+- Grouped FlyRNAi searches retain candidates with unknown stage and list matching Fly Cell Atlas references separately.
+
 Install `schades` with `curl` and your system shell. No package manager, GitHub account, or administrator access is required.
 
 ### Ubuntu and macOS
 ```sh
-curl -fsSL https://github.com/6namdang/schades-releases/releases/latest/download/install.sh -o install.sh &&
-  sh install.sh && export PATH="$HOME/.local/bin:$PATH" && schades
+curl -fsSL https://github.com/6namdang/schades/releases/latest/download/install.sh -o install.sh &&
+  sh install.sh && export PATH="$HOME/.local/bin:$PATH" && schades --help
 ```
 
 Add `$HOME/.local/bin` to your shell's `PATH` permanently if it isn't already there.
 
 ### Windows PowerShell
 ```powershell
-curl.exe -fsSL https://github.com/6namdang/schades-releases/releases/latest/download/install.ps1 -o install.ps1
+curl.exe -fsSL https://github.com/6namdang/schades/releases/latest/download/install.ps1 -o install.ps1
 if ($LASTEXITCODE -eq 0) {
     .\install.ps1
-    schades
+    schades --help
 }
 ```
 
 The installer adds `%LOCALAPPDATA%\schades\bin` to your user `PATH`. If PowerShell's `RemoteSigned` policy flags the downloaded script, review it and run `Unblock-File -LiteralPath .\install.ps1` before retrying.
 
 You can also download the executable for your platform directly from the assets below. `darwin` means macOS; `amd64` means x64.
+
+### Agent smoke test
+```sh
+schades pubmed claims --pmid 31915294 --cluster "ISC/EB" --gene Dl
+```
+
+See the [README](https://github.com/6namdang/schades#use-from-an-agent) for more examples. Older releases remain available in the [legacy downloads repository](https://github.com/6namdang/schades-releases/releases).
 
 ### Check extracted sample fields
 ```sh

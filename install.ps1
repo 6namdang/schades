@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $baseUrl = $env:SCHADES_RELEASE_URL
-if (-not $baseUrl) { $baseUrl = 'https://github.com/6namdang/schades-releases/releases/latest/download' }
+if (-not $baseUrl) { $baseUrl = 'https://github.com/6namdang/schades/releases/latest/download' }
 
 $osArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
 switch ($osArch) {

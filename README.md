@@ -9,18 +9,18 @@
 
 
 ```sh
-curl -fsSL https://github.com/6namdang/schades-releases/releases/latest/download/install.sh -o install.sh &&
-  sh install.sh && export PATH="$HOME/.local/bin:$PATH" && schades
+curl -fsSL https://github.com/6namdang/schades/releases/latest/download/install.sh -o install.sh &&
+  sh install.sh && export PATH="$HOME/.local/bin:$PATH" && schades --help
 ```
 
 [You can add `$HOME/.local/bin` to your shell's `PATH` permanently if it isn't already there.]
 
 ### Windows PowerShell
 ```powershell
-curl.exe -fsSL https://github.com/6namdang/schades-releases/releases/latest/download/install.ps1 -o install.ps1
+curl.exe -fsSL https://github.com/6namdang/schades/releases/latest/download/install.ps1 -o install.ps1
 if ($LASTEXITCODE -eq 0) {
     .\install.ps1
-    schades
+    schades --help
 }
 ```
 
@@ -28,7 +28,15 @@ The installer adds `%LOCALAPPDATA%\schades\bin` to your user `PATH`.
 
 [If PowerShell's `RemoteSigned` policy flags the downloaded script, run `Unblock-File -LiteralPath .\install.ps1`]
 
-You can also download the matching executable from [Releases](https://github.com/6namdang/schades-releases/releases).
+Download the matching executable from [Releases](https://github.com/6namdang/schades/releases). Versions before v0.13.0 remain available in the [legacy downloads repository](https://github.com/6namdang/schades-releases/releases).
+
+## Use from an agent
+
+Install `schades` on the agent's runner and put it on `PATH`. No account, source checkout, or MCP server is needed for an agent that can run shell commands. Use `schades pubmed literature` for context-first paper discovery and `schades pubmed claims` for source-verified claims. Treat review passages as evidence for human or model review, and do not infer absence from an empty result.
+
+```sh
+schades pubmed claims --pmid 31915294 --cluster "ISC/EB" --gene Dl
+```
 
 ## Precomputed markers from FlyRNAi (DRscDB)
 
@@ -180,6 +188,8 @@ schades geo download GSE138266 --all --out data/GSE138266
 
 Use Go 1.26 or newer. Run `go test ./...` to test the CLI and the installer for your platform. Run `go build .` to build for your machine.
 
-Pushing a stable version tag like `v0.3.1` runs the GitHub Actions tests on Ubuntu, macOS, and Windows, then publishes the installers and x64 and ARM64 binaries to `6namdang/schades-releases`. The public repository holds release downloads only; the source stays private.
+Pushing a stable tag like `v0.13.0` runs the GitHub Actions tests on Ubuntu, macOS, and Windows. After they pass, the release job uses GitHub's built-in token to publish the installers, x64 and ARM64 binaries, and license notices to this repository's Releases.
 
-For automated releases, set `SCHADES_RELEASE_TOKEN` in the private repository's Actions secrets. Use a fine-grained token with Contents read/write access to the downloads repository only. `sh scripts/build-release.sh` builds the same assets locally in `dist/`. For a mirror, set `SCHADES_RELEASE_URL` to the base URL that serves the binaries.
+`sh scripts/build-release.sh` builds the same assets locally in `dist/`. For a pinned release or a mirror, set `SCHADES_RELEASE_URL` to the base URL serving the binaries, such as `https://github.com/6namdang/schades/releases/download/v0.13.0`.
+
+scHades is released under the [MIT License](LICENSE).

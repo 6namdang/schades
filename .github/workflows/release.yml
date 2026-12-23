@@ -27,32 +27,34 @@ jobs:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: test
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     concurrency:
       group: release-${{ github.ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.x'
           cache: false
       - run: sh scripts/build-release.sh
-      - name: Publish binaries and installers to the public downloads repository
+      - name: Publish binaries and installers to this repository
         env:
-          RELEASE_REPO: 6namdang/schades-releases
-          GH_TOKEN: ${{ secrets.SCHADES_RELEASE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          : "${GH_TOKEN:?Set SCHADES_RELEASE_TOKEN with write access to the downloads repository}"
-          if [ "$(gh repo view "$RELEASE_REPO" --json visibility --jq .visibility)" != PUBLIC ]; then
-            echo "$RELEASE_REPO must be public so installs can work without authentication." >&2
+          if [ "$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)" != PUBLIC ]; then
+            echo "$GITHUB_REPOSITORY must be public so installs can work without authentication." >&2
             exit 1
           fi
-          if draft=$(gh release view "$TAG" --repo "$RELEASE_REPO" --json isDraft --jq .isDraft); then
+          if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
             if [ "$draft" = true ]; then
-              gh release upload "$TAG" dist/* --repo "$RELEASE_REPO" --clobber
-              gh release edit "$TAG" --repo "$RELEASE_REPO" --draft=false
+              gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
             fi
           else
-            gh release create "$TAG" dist/* --repo "$RELEASE_REPO" --title "schades $TAG" \
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "schades $TAG" \
               --notes-file .github/release-notes.md
           fi
