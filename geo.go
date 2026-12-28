@@ -30,6 +30,7 @@ type geoClient struct {
 	bioStudies    string
 	bioStudiesFTP string
 	atlas         string
+	flybase       string
 	email         string
 	apiKey        string
 }

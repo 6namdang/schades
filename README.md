@@ -1,6 +1,6 @@
 # scHades
 
-scHades is a command-line tool for single-cell literature and marker lookup. Search PubMed and GEO, retrieve published marker evidence, and fetch FlyRNAi marker tables. Every command prints JSON.
+scHades is a command-line tool for single-cell literature and marker lookup. Search PubMed and GEO, retrieve published marker evidence, fetch FlyRNAi marker tables, and query FlyBase. Every command prints JSON.
 
 It works with any person or agent that can run a shell command. No account, API key, or source checkout is required.
 
@@ -153,7 +153,39 @@ Use a [DRscDB dataset ID](https://www.flyrnai.org/tools/single_cell/web/marker_h
 
 `--cell-type` matches the published cluster name. `--details` adds rank, gene IDs, and the published statistics. The first rows are the source ranking against the other clusters combined.
 
-### 6. Find and download GEO files
+### 6. Look up genes in FlyBase
+
+`schades flybase` calls the official [FlyBase MCP server](https://github.com/FlyBase/flybase-mcp). It covers gene reports, expression, orthologs, stocks, alleles, interactions, ontology terms, sequences, and BLAST.
+
+Check your marker symbols first:
+
+```sh
+schades flybase call validate_ids --arg ids=esg --arg ids=Dl --arg ids=klu
+```
+
+`Dl` comes back as `ambiguous` because it matches both Delta and dl. Use the FlyBase ID of the gene you mean:
+
+```sh
+schades flybase call get_report --arg id=FBgn0000463
+schades flybase call get_report --arg id=esg --arg sections=flycellatlas
+schades flybase call get_orthologs --arg id=esg --arg species=Hsap
+```
+
+To find other tools and their arguments:
+
+```sh
+schades flybase tools
+schades flybase tools get_report
+```
+
+- Repeat `--arg` with the same name to pass a list
+- `summary` is FlyBase's one-line answer and `data` is the full record, including the FlyBase `release` when reported
+- If `data` has `next_offset`, repeat the call with `--arg offset=N` for the next page
+- For long gene lists, put the arguments in a JSON file and pass `--args-file genes.json`
+
+Your arguments are sent to FlyBase, including any sequence you submit to BLAST.
+
+### 7. Find and download GEO files
 
 ```sh
 schades geo search "adult midgut single cell atlas" --organism "Drosophila melanogaster" --limit 3 --include-files
@@ -179,6 +211,8 @@ Run `schades --help` for the full syntax. Commands write JSON to stdout and erro
 | Get the full marker packet | `schades pubmed markers --pmid ID --cluster LABEL` |
 | Search FlyRNAi by tissue | `schades flyrnai markers --species NAME --tissue NAME` |
 | Open one FlyRNAi table | `schades flyrnai markers DATASET_ID --cell-type NAME` |
+| List FlyBase tools | `schades flybase tools` |
+| Query FlyBase | `schades flybase call TOOL --arg NAME=VALUE` |
 | Search GEO | `schades geo search QUERY --include-files` |
 | Inspect a GEO record | `schades geo view ACCESSION --details --include-files` |
 | Download GEO files | `schades geo download ACCESSION --file NAME --out DIR` |
@@ -199,7 +233,8 @@ A practical order:
 3. `schades pubmed claims` for source-verified gene claims
 4. `schades pubmed markers` when a claim is missing or a table needs review
 5. `schades flyrnai markers` for *Drosophila* ranked lists
-6. `schades geo view` and `schades geo download` when the agent needs the public data files
+6. `schades flybase call` to validate *Drosophila* gene symbols and look up gene details
+7. `schades geo view` and `schades geo download` when the agent needs the public data files
 
 Keep published labels unchanged. Treat review passages as evidence to inspect. Treat an empty result as incomplete coverage and inspect the paper.
 

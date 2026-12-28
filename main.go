@@ -19,6 +19,8 @@ const geoUsage = `Usage:
                           [--top N | --all-genes] [--details]
   schades flyrnai markers --species NAME --tissue NAME [--stage TEXT] [--sex TEXT]
                           [--cell-type NAME] [--top N | --all-genes] [--details]
+  schades flybase tools [NAME]
+  schades flybase call TOOL [--arg NAME=VALUE ...] [--args-file PATH]
   schades geo search QUERY [--organism NAME] [--type TYPE] [--limit N] [--offset N] [--include-files]
   schades geo view ACCESSION [--details] [--include-files]
   schades geo files ACCESSION [--file NAME]
@@ -48,6 +50,14 @@ species and tissue, then relaxes sex, then stage when needed. Unknown stages
 remain candidates. Same-tissue Fly Cell Atlas references are listed separately.
   schades flyrnai markers --species "Drosophila melanogaster" --tissue midgut --stage adult --sex female
   schades flyrnai markers 127 --cell-type "intestinal stem cell" --top 10
+
+FlyBase: every tool on the official FlyBase MCP server, called live. List the
+tools, read one tool's argument schema, then call it. Repeat --arg with the
+same name for a list. --args-file reads a JSON object; --arg overrides it.
+Follow next_offset in data for more rows. validate_ids flags ambiguous symbols;
+use the FlyBase ID it lists for the gene you mean.
+  schades flybase tools get_report
+  schades flybase call get_report --arg id=esg --arg sections=flycellatlas
 
 Accessions: GSE (series), GSM (sample), GPL (platform), GDS (curated dataset).
 Search defaults to Series records. Types: series, dataset, sample, platform, all.
@@ -90,6 +100,7 @@ func main() {
 		bioStudies:    "https://www.ebi.ac.uk/biostudies/api/v1/studies",
 		bioStudiesFTP: "https://ftp.ebi.ac.uk/pub/databases/biostudies",
 		atlas:         "https://asap.epfl.ch",
+		flybase:       "https://mcp.flybase.org/mcp",
 		email:         os.Getenv("NCBI_EMAIL"),
 		apiKey:        os.Getenv("NCBI_API_KEY"),
 	})
@@ -107,7 +118,7 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 		return 0
 	}
 	isHelp := func(arg string) bool { return arg == "-h" || arg == "--help" || arg == "help" }
-	group := args[0] == "geo" || args[0] == "pubmed" || args[0] == "flyrnai"
+	group := args[0] == "geo" || args[0] == "pubmed" || args[0] == "flyrnai" || args[0] == "flybase"
 	if isHelp(args[0]) || (group && (len(args) == 1 || isHelp(args[1]))) ||
 		(args[0] == "query" && (len(args) == 1 || isHelp(args[1]))) ||
 		(len(args) == 3 && group && (args[2] == "-h" || args[2] == "--help")) {
@@ -117,6 +128,9 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 	if args[0] == "flyrnai" {
 		return runFlyRNAi(ctx, args[1:], out, client.http, fail)
 	}
+	if args[0] == "flybase" {
+		return runFlyBase(ctx, args[1:], out, client, fail)
+	}
 	if args[0] == "query" {
 		return runQuery(ctx, args[1:], out, stderr, client, fail)
 	}
@@ -124,7 +138,7 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 		return runPubMed(ctx, args[1:], out, stderr, client, fail)
 	}
 	if len(args) < 3 || args[0] != "geo" {
-		return fail(2, errors.New("expected geo, pubmed, flyrnai or query; run schades --help"))
+		return fail(2, errors.New("expected geo, pubmed, flyrnai, flybase or query; run schades --help"))
 	}
 
 	action := args[1]
