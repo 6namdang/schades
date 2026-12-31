@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"golang.org/x/net/html"
 )
@@ -255,7 +255,7 @@ func fetchFlyCatalog(ctx context.Context, client *http.Client) ([]flyCatalogRow,
 		var rows []flyCatalogRow
 		for _, raw := range flyTableRows(n) {
 			row := flyCatalogRow{
-				ID: raw["dataset id"], Title: raw["paper title"], PMID: raw["pubmed id"],
+				ID: raw["dataset id"], Title: raw["paper title"], PMID: flyPMID(raw["pubmed id"]),
 				Species: raw["species"], Subset: raw["subset name"], Tissue: raw["tissue_type"], Treatment: raw["treatment"],
 			}
 			if !flyDatasetID.MatchString(row.ID) || row.Species == "" || row.Tissue == "" {
@@ -279,7 +279,7 @@ func flyDatasetMeta(ctx context.Context, client *http.Client, row flyCatalogRow)
 		Source:    flyHost + flyPath + "show_markers/" + row.ID, Order: "source",
 	}
 	page := flyResult{}
-	index, err := fetchFlyTable(ctx, client, meta.Source, &page)
+	index, err := fetchFlyTable(ctx, client, meta.Source, "marker_results", &page)
 	if err != nil {
 		return flyCandidate{}, fmt.Errorf("FlyRNAi dataset %s: %w", row.ID, err)
 	}
@@ -313,28 +313,19 @@ func fetchFlyDoc(ctx context.Context, client *http.Client, address string) (*htm
 }
 
 func flyGET(ctx context.Context, client *http.Client, address string) (*http.Response, error) {
-	for attempt := 0; ; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("User-Agent", "schades")
-		res, err := client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		if res.StatusCode != http.StatusTooManyRequests && res.StatusCode != http.StatusServiceUnavailable || attempt == 3 {
-			return res, nil
-		}
-		res.Body.Close()
-		timer := time.NewTimer(time.Duration(attempt+1) * time.Second)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
-		}
+	return flyDo(ctx, client, http.MethodGet, address, nil)
+}
+
+func flyDo(ctx context.Context, client *http.Client, method, address string, form url.Values) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, address, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
 	}
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	req.Header.Set("User-Agent", "schades")
+	return client.Do(req)
 }
 
 func flySpeciesMatch(query, value string) bool {
@@ -343,7 +334,7 @@ func flySpeciesMatch(query, value string) bool {
 
 func flyCanonSpecies(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "drosophila", "drosophila melanogaster", "d. melanogaster":
+	case "drosophila", "drosophila melanogaster", "d. melanogaster", "fly":
 		return "drosophila"
 	case "human", "homo sapiens":
 		return "human"

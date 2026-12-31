@@ -15,10 +15,18 @@ import (
 )
 
 const geoUsage = `Usage:
+  schades curate --markers FILE.csv [--fly-brain] [--cluster ID] [--claims FILE.json ...] [--pmid ID ...] [--panel-label NAME]
+    Use --fly-brain for adult Drosophila brain panel matching offline.
   schades flyrnai markers DATASET_ID [--cell-type NAME | --cluster ID]
                           [--top N | --all-genes] [--details]
   schades flyrnai markers --species NAME --tissue NAME [--stage TEXT] [--sex TEXT]
                           [--cell-type NAME] [--top N | --all-genes] [--details]
+  schades drscdb gene GENE [--species NAME] [--tissue NAME] [--dataset ID]
+  schades drscdb enrich --species NAME (--gene NAME ... | --genes-file PATH)
+                        [--id-type symbol|gene-id|entrez] [--tissue NAME | --set NAME ...]
+                        [--top 10|50|100|200]
+  schades drscdb datasets [--species NAME] [--tissue NAME] [--pmid ID]
+  schades flybase genes GENE ... [--genes-file PATH] [--details]
   schades flybase tools [NAME]
   schades flybase call TOOL [--arg NAME=VALUE ...] [--args-file PATH]
   schades geo search QUERY [--organism NAME] [--type TYPE] [--limit N] [--offset N] [--include-files]
@@ -51,7 +59,30 @@ remain candidates. Same-tissue Fly Cell Atlas references are listed separately.
   schades flyrnai markers --species "Drosophila melanogaster" --tissue midgut --stage adult --sex female
   schades flyrnai markers 127 --cell-type "intestinal stem cell" --top 10
 
-FlyBase: every tool on the official FlyBase MCP server, called live. List the
+DRscDB: the same database as flyrnai (drscdb markers works too). Covers fly,
+human, mouse, zebrafish, and mosquito. Results are complete, not a top-N list.
+gene returns expression in every cluster (pct_exp is 0-100) and, separately,
+marker statistics; direction "down" means depleted in that cluster. GENE is a
+symbol with --species, an Entrez ID, or an FBgn/Ensembl ID. Ambiguous symbols
+fail and list the candidate IDs. cluster_name_may_be_cut marks names that reach
+DRscDB's 64-character limit. enrich tests a gene list against cluster marker
+sets and returns every set sharing a gene, including non-significant ones. It
+counts unknown genes in the input size, so check without_overlap and
+case_changed. --id-type entrez avoids both problems; get the IDs from flybase
+genes. --id-type gene-id takes HGNC or MGI numbers without the prefix, or FBgn
+IDs, but DRscDB still uses old FBgn IDs and misses genes whose ID has changed.
+  schades drscdb gene FBgn0000463 --tissue midgut
+  schades drscdb enrich --species Drosophila --tissue midgut --gene esg --gene Dl --gene zfh2
+
+FlyBase: genes links the names and IDs of fly genes. Give it symbols, synonyms,
+CG numbers, current or old FBgn IDs, or Entrez IDs, up to 1,000 at once. Each
+gene comes back with its current FBgn, symbol, full name, CG number, Entrez ID,
+and Gene Ontology terms. An ambiguous name lists its candidates instead.
+"negated": true means the gene does not have that GO role. --details adds
+synonyms and the evidence for each GO term.
+  schades flybase genes esg FBgn0001981 CG3758 34903
+
+tools and call reach every tool on the official FlyBase MCP server. List the
 tools, read one tool's argument schema, then call it. Repeat --arg with the
 same name for a list. --args-file reads a JSON object; --arg overrides it.
 Follow next_offset in data for more rows. validate_ids flags ambiguous symbols;
@@ -78,13 +109,17 @@ relaxes sex, then stage, but never substitutes species or tissue.
 query checks extracted species, tissue, stage, and sex before search.
 Structured search requires species and tissue. If a full field set returns
 zero matches, search drops sex, then stage, then tissue, and reports that.
-Commands write JSON to stdout and errors to stderr.
+Commands write JSON to stdout and errors to stderr. Exit status 3 means a site
+is down. It was already tried three times, so skip it and use other sources.
+Status 2 means wrong arguments, and 1 means any other failure.
 
 Example: schades query --species "Drosophila melanogaster" --tissue midgut --stage adult --sex female`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	client := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = 2 * time.Minute
+	client := &http.Client{Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		first := via[0].URL
 		if len(via) >= 10 || req.URL.Host != first.Host || req.URL.Scheme != first.Scheme {
 			return errors.New("unexpected HTTP redirect")
@@ -103,14 +138,19 @@ func main() {
 		flybase:       "https://mcp.flybase.org/mcp",
 		email:         os.Getenv("NCBI_EMAIL"),
 		apiKey:        os.Getenv("NCBI_API_KEY"),
+		retryDelay:    time.Second,
 	})
 	stop()
 	os.Exit(code)
 }
 
 func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client geoClient) int {
+	client.http = withRetries(client.http, client.retryDelay)
 	fail := func(code int, err error) int {
 		fmt.Fprintln(stderr, "schades:", err)
+		if down := (*serviceDown)(nil); code == 1 && errors.As(err, &down) {
+			return 3
+		}
 		return code
 	}
 	if len(args) == 0 {
@@ -118,15 +158,21 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 		return 0
 	}
 	isHelp := func(arg string) bool { return arg == "-h" || arg == "--help" || arg == "help" }
-	group := args[0] == "geo" || args[0] == "pubmed" || args[0] == "flyrnai" || args[0] == "flybase"
+	group := args[0] == "curate" || args[0] == "geo" || args[0] == "pubmed" || args[0] == "flyrnai" || args[0] == "drscdb" || args[0] == "flybase"
 	if isHelp(args[0]) || (group && (len(args) == 1 || isHelp(args[1]))) ||
 		(args[0] == "query" && (len(args) == 1 || isHelp(args[1]))) ||
 		(len(args) == 3 && group && (args[2] == "-h" || args[2] == "--help")) {
 		fmt.Fprintln(out, geoUsage)
 		return 0
 	}
-	if args[0] == "flyrnai" {
-		return runFlyRNAi(ctx, args[1:], out, client.http, fail)
+	if args[0] == "curate" {
+		if err := curateWithClient(ctx, client, args[1:], out); err != nil {
+			return fail(2, err)
+		}
+		return 0
+	}
+	if args[0] == "flyrnai" || args[0] == "drscdb" {
+		return runFlyRNAi(ctx, args[1:], out, client, fail)
 	}
 	if args[0] == "flybase" {
 		return runFlyBase(ctx, args[1:], out, client, fail)
@@ -138,7 +184,7 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, client ge
 		return runPubMed(ctx, args[1:], out, stderr, client, fail)
 	}
 	if len(args) < 3 || args[0] != "geo" {
-		return fail(2, errors.New("expected geo, pubmed, flyrnai, flybase or query; run schades --help"))
+		return fail(2, errors.New("expected curate, geo, pubmed, drscdb, flyrnai, flybase or query; run schades --help"))
 	}
 
 	action := args[1]

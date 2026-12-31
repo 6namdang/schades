@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -57,13 +56,25 @@ type flybaseResult struct {
 }
 
 func runFlyBase(ctx context.Context, args []string, out io.Writer, client geoClient, fail func(int, error) int) int {
-	if len(args) == 0 || (args[0] != "tools" && args[0] != "call") {
-		return fail(2, errors.New("expected flybase tools [NAME] or flybase call TOOL; run schades --help"))
+	if len(args) == 0 || (args[0] != "tools" && args[0] != "call" && args[0] != "genes") {
+		return fail(2, errors.New("expected flybase genes GENE ..., flybase tools [NAME], or flybase call TOOL; run schades --help"))
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	var result any
-	if args[0] == "tools" {
+	if args[0] == "genes" {
+		genes, details, err := parseFlyBaseGenes(args[1:])
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintln(out, geoUsage)
+			return 0
+		}
+		if err != nil {
+			return fail(2, err)
+		}
+		if result, err = client.flybaseGenes(ctx, genes, details); err != nil {
+			return fail(1, err)
+		}
+	} else if args[0] == "tools" {
 		if len(args) > 2 || (len(args) == 2 && (args[1] == "" || strings.HasPrefix(args[1], "-"))) {
 			return fail(2, errors.New("expected flybase tools [NAME]"))
 		}
@@ -323,40 +334,22 @@ func (c geoClient) flybaseRPC(ctx context.Context, method string, params, result
 	if err != nil {
 		return err
 	}
-	for attempt := 0; ; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.flybase, bytes.NewReader(body))
-		if err != nil {
-			return err
-		}
-		req.Header.Set("User-Agent", "schades")
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json, text/event-stream")
-		res, err := c.http.Do(req)
-		if err != nil {
-			return fmt.Errorf("request to FlyBase failed: %w", err)
-		}
-		// Both statuses mean the request was turned away, so it is safe to resend.
-		if (res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusServiceUnavailable) && attempt < 2 {
-			res.Body.Close()
-			delay := time.Duration(attempt+1) * time.Second
-			if seconds, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && seconds > 0 {
-				delay = time.Duration(min(seconds, 60)) * time.Second
-			}
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return ctx.Err()
-			case <-timer.C:
-			}
-			continue
-		}
-		defer res.Body.Close()
-		if res.StatusCode != http.StatusOK {
-			return fmt.Errorf("FlyBase request failed: HTTP %d %s", res.StatusCode, http.StatusText(res.StatusCode))
-		}
-		return readFlyBaseReply(res, result)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.flybase, bytes.NewReader(body))
+	if err != nil {
+		return err
 	}
+	req.Header.Set("User-Agent", "schades")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	res, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("request to FlyBase failed: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("FlyBase request failed: HTTP %d %s", res.StatusCode, http.StatusText(res.StatusCode))
+	}
+	return readFlyBaseReply(res, result)
 }
 
 func readFlyBaseReply(res *http.Response, result any) error {

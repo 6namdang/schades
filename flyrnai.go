@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 )
@@ -47,6 +48,7 @@ type flyResult struct {
 type flyCluster struct {
 	ID       string      `json:"cluster_id"`
 	Name     string      `json:"cluster_name"`
+	NameCut  bool        `json:"cluster_name_may_be_cut,omitempty"`
 	CellType string      `json:"cell_type,omitempty"`
 	Sample   string      `json:"sample_id,omitempty"`
 	Source   string      `json:"source_url"`
@@ -69,9 +71,13 @@ type flyMarker struct {
 	Padj     string `json:"padj,omitempty"`
 }
 
-func runFlyRNAi(ctx context.Context, args []string, out io.Writer, client *http.Client, fail func(int, error) int) int {
+func runFlyRNAi(ctx context.Context, args []string, out io.Writer, c geoClient, fail func(int, error) int) int {
+	client := c.http
+	if len(args) > 0 && (args[0] == "gene" || args[0] == "enrich" || args[0] == "datasets") {
+		return runDRscDB(ctx, args[0], args[1:], out, c, fail)
+	}
 	if len(args) < 1 || args[0] != "markers" {
-		return fail(2, errors.New("expected flyrnai markers DATASET_ID or --species NAME --tissue NAME; run schades --help"))
+		return fail(2, errors.New("expected drscdb gene, enrich, datasets, or markers; run schades --help"))
 	}
 	flags := flag.NewFlagSet("flyrnai markers", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -139,7 +145,7 @@ func runFlyRNAi(ctx context.Context, args []string, out io.Writer, client *http.
 
 func flyMarkers(ctx context.Context, client *http.Client, id string, opts flyOptions) (*flyResult, error) {
 	result := &flyResult{DatasetID: id, Source: flyHost + flyPath + "show_markers/" + id, Order: "source"}
-	index, err := fetchFlyTable(ctx, client, result.Source, result)
+	index, err := fetchFlyTable(ctx, client, result.Source, "marker_results", result)
 	if err != nil {
 		return nil, fmt.Errorf("FlyRNAi dataset %s: %w", id, err)
 	}
@@ -152,6 +158,7 @@ func readFlyDataset(ctx context.Context, client *http.Client, result flyResult, 
 	var selected []flyCluster
 	for _, row := range index {
 		c := flyCluster{ID: row["cluster id"], Name: row["cluster name"], CellType: row["cell type name"], Sample: row["sample id"]}
+		c.NameCut = flyNameCut(c.Name)
 		if row["dataset id"] != id || c.ID == "" || (c.Name == "" && c.CellType == "") {
 			return nil, fmt.Errorf("unexpected FlyRNAi cluster record in %s", result.Source)
 		}
@@ -209,7 +216,7 @@ func readFlyClusters(ctx context.Context, client *http.Client, id string, opts f
 }
 
 func (c *flyCluster) readMarkers(ctx context.Context, client *http.Client, id string, opts flyOptions) error {
-	rows, err := fetchFlyTable(ctx, client, c.Source, nil)
+	rows, err := fetchFlyTable(ctx, client, c.Source, "marker_results", nil)
 	if err != nil {
 		return err
 	}
@@ -239,9 +246,10 @@ func (c *flyCluster) readMarkers(ctx context.Context, client *http.Client, id st
 }
 
 var flyDatasetID = regexp.MustCompile(`^[1-9][0-9]*$`)
-var flyRows = regexp.MustCompile(`^Rows:\s*([0-9]+)$`)
+var flyRows = regexp.MustCompile(`^Rows\s*:\s*([0-9]+)$`)
+var errNoFlyTable = errors.New("marker table not found")
 
-func fetchFlyTable(ctx context.Context, client *http.Client, address string, metadata *flyResult) ([]map[string]string, error) {
+func fetchFlyTable(ctx context.Context, client *http.Client, address, table string, metadata *flyResult) ([]map[string]string, error) {
 	res, err := flyGET(ctx, client, address)
 	if err != nil {
 		return nil, err
@@ -279,7 +287,7 @@ func fetchFlyTable(ctx context.Context, client *http.Client, address string, met
 			case "dataset":
 				metadata.Dataset = value
 			case "pmid":
-				metadata.PMID = value
+				metadata.PMID = flyPMID(value)
 			case "tissue":
 				metadata.Tissue = value
 			case "ontology":
@@ -293,7 +301,7 @@ func fetchFlyTable(ctx context.Context, client *http.Client, address string, met
 				metadata.Treatment = value
 			}
 		}
-		if n.Data == "table" && flyAttr(n, "id") == "marker_results" {
+		if n.Data == "table" && flyAttr(n, "id") == table {
 			rows := flyTableRows(n)
 			if expected != len(rows) {
 				return nil, fmt.Errorf("missing or inconsistent FlyRNAi row count (reported %d, read %d)", expected, len(rows))
@@ -301,11 +309,12 @@ func fetchFlyTable(ctx context.Context, client *http.Client, address string, met
 			return rows, nil
 		}
 	}
-	return nil, errors.New("marker table not found")
+	return nil, errNoFlyTable
 }
 
 // Resolve by header, not position. DRscDB's index has an extra unlabeled
 // link column and statistics have a nested tooltip in the fold-change header.
+// The expression table repeats "dataset id" for a link, so the first one wins.
 func flyTableRows(table *html.Node) []map[string]string {
 	var headers []string
 	var rows []map[string]string
@@ -325,7 +334,9 @@ func flyTableRows(table *html.Node) []map[string]string {
 				headers = append(headers, name)
 			case "td":
 				if col < len(headers) {
-					row[headers[col]] = flyText(cell)
+					if _, seen := row[headers[col]]; !seen {
+						row[headers[col]] = flyText(cell)
+					}
 				}
 				for a := range cell.Descendants() {
 					if a.Type == html.ElementNode && a.Data == "a" {
@@ -340,6 +351,21 @@ func flyTableRows(table *html.Node) []map[string]string {
 		}
 	}
 	return rows
+}
+
+// DRscDB stores cluster names in 64 characters, so a name of that length may
+// have lost its end.
+func flyNameCut(name string) bool {
+	return utf8.RuneCountInString(name) == 64
+}
+
+// DRscDB gives studies without a PubMed record a placeholder such as 9000000002
+// or a citation. Neither may be reported as a PMID.
+func flyPMID(value string) string {
+	if len(value) > 8 || !flyDatasetID.MatchString(value) {
+		return ""
+	}
+	return value
 }
 
 func flyText(n *html.Node) string {

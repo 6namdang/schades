@@ -41,6 +41,7 @@ jobs:
           cache: false
       - run: sh scripts/build-release.sh
       - name: Publish binaries and installers to this repository
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -49,12 +50,18 @@ jobs:
             echo "$GITHUB_REPOSITORY must be public so installs can work without authentication." >&2
             exit 1
           fi
+          set -- dist/release/schades-{linux,darwin}-{amd64,arm64} \
+            dist/release/schades-windows-{amd64,arm64}.exe \
+            dist/release/{install.sh,install.ps1,LICENSE,LICENSE-Go.txt,LICENSE-x-net.txt}
+          for asset do
+            test -s "$asset" || exit 1
+          done
           if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
             if [ "$draft" = true ]; then
-              gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+              gh release upload "$TAG" "$@" --repo "$GITHUB_REPOSITORY" --clobber
               gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
             fi
           else
-            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "schades $TAG" \
+            gh release create "$TAG" "$@" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "schades $TAG" \
               --notes-file .github/release-notes.md
           fi

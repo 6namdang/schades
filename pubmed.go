@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 	"unicode"
 )
 
@@ -568,38 +567,6 @@ func (c geoClient) pubmedDatasets(ctx context.Context, uids []string) ([]pubmedD
 	}
 	wg.Wait()
 	return datasets, nil
-}
-
-func (c geoClient) entrezXML(ctx context.Context, operation string, query url.Values) ([]byte, error) {
-	query.Set("tool", "schades")
-	if c.email != "" {
-		query.Set("email", c.email)
-	}
-	if c.apiKey != "" {
-		query.Set("api_key", c.apiKey)
-	}
-	address := c.eutils + "/" + operation + "?" + query.Encode()
-	for attempt := 0; ; attempt++ {
-		res, err := c.get(ctx, address)
-		if err != nil {
-			return nil, err
-		}
-		if res.StatusCode == http.StatusOK {
-			defer res.Body.Close()
-			return readGEOMetadata(res.Body)
-		}
-		res.Body.Close()
-		if res.StatusCode != http.StatusTooManyRequests || attempt == 2 {
-			return nil, fmt.Errorf("NCBI PubMed metadata request failed: HTTP %d %s", res.StatusCode, http.StatusText(res.StatusCode))
-		}
-		timer := time.NewTimer(time.Duration(attempt+1) * time.Second)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
-		}
-	}
 }
 
 func xmlPlain(raw string) string {

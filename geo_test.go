@@ -14,6 +14,45 @@ import (
 	"testing"
 )
 
+func TestNCBIRetries(t *testing.T) {
+	const good = `{"esearchresult":{"count":"0","idlist":[]}}`
+	const backend = `{"esearchresult":{"ERROR":"Search Backend failed: temporarily\nunavailable"}}`
+	type reply struct {
+		code int
+		body string
+	}
+	for name, tc := range map[string]struct {
+		replies []reply // the last one repeats
+		calls   int
+		failure string
+	}{
+		"rate limit clears":           {[]reply{{429, ""}, {429, ""}, {429, ""}, {200, good}}, 4, ""},
+		"rate limit persists":         {[]reply{{429, ""}}, 8, "HTTP 429 Too Many Requests"},
+		"server fault clears":         {[]reply{{502, ""}, {200, good}}, 2, ""},
+		"service down":                {[]reply{{503, ""}}, 3, "is down (HTTP 503 Service Unavailable, tried 3 times)"},
+		"server fault persists":       {[]reply{{500, ""}}, 3, "HTTP 500 Internal Server Error"},
+		"bad request is final":        {[]reply{{400, ""}}, 1, "HTTP 400 Bad Request"},
+		"error inside a 200 clears":   {[]reply{{200, backend}, {200, good}}, 2, ""},
+		"error inside a 200 persists": {[]reply{{200, backend}}, 3, "NCBI reported an error: Search Backend failed: temporarily unavailable"},
+		"elink error":                 {[]reply{{200, `{"linksets":[],"ERROR":"Couldn't resolve #exLinkSrv2"}`}}, 3, "Couldn't resolve"},
+		"cut-off JSON clears":         {[]reply{{200, `{"esearchresult":`}, {200, good}}, 2, ""},
+	} {
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			r := tc.replies[min(calls, len(tc.replies)-1)]
+			calls++
+			w.WriteHeader(r.code)
+			fmt.Fprint(w, r.body)
+		}))
+		var out, stderr bytes.Buffer
+		code := runCLI(context.Background(), []string{"pubmed", "search", "--title", "chordotonal"}, &out, &stderr, geoClient{http: server.Client(), eutils: server.URL, apiKey: "secret"})
+		server.Close()
+		if calls != tc.calls || (code != 0) != (tc.failure != "") || !strings.Contains(stderr.String(), tc.failure) || strings.Contains(stderr.String(), "secret") {
+			t.Errorf("%s: %d calls, exit %d, stdout %s, stderr %s", name, calls, code, out.String(), stderr.String())
+		}
+	}
+}
+
 func TestGEOCommands(t *testing.T) {
 	const matrix = "GSE2034_series_matrix.txt.gz"
 	const matrixDir = "/geo/series/GSE2nnn/GSE2034/matrix/"

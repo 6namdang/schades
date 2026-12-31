@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -33,6 +34,7 @@ type geoClient struct {
 	flybase       string
 	email         string
 	apiKey        string
+	retryDelay    time.Duration // first wait before repeating a request
 }
 
 type geoSample struct {
@@ -158,6 +160,41 @@ func (c geoClient) entrez(ctx context.Context, operation string, query url.Value
 		query.Set("db", "gds")
 	}
 	query.Set("retmode", "json")
+	data, err := c.eutilsGet(ctx, operation, query, entrezReplyError)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, result)
+}
+
+func (c geoClient) entrezXML(ctx context.Context, operation string, query url.Values) ([]byte, error) {
+	return c.eutilsGet(ctx, operation, query, func([]byte) error { return nil })
+}
+
+// NCBI reports a failed search or link inside an HTTP 200 reply, as "error" or
+// "ERROR". encoding/json matches both.
+func entrezReplyError(data []byte) error {
+	var reply struct {
+		Error  any `json:"error"`
+		Search *struct {
+			Error any `json:"error"`
+		} `json:"esearchresult"`
+	}
+	if err := json.Unmarshal(data, &reply); err != nil {
+		return fmt.Errorf("invalid NCBI reply: %w", err)
+	}
+	if reply.Error == nil && reply.Search != nil {
+		reply.Error = reply.Search.Error
+	}
+	if reply.Error != nil && reply.Error != "" {
+		return fmt.Errorf("NCBI reported an error: %s", strings.Join(strings.Fields(fmt.Sprint(reply.Error)), " "))
+	}
+	return nil
+}
+
+// retryTransport handles status codes. NCBI also reports passing faults inside
+// an HTTP 200 reply, so give those the same two extra tries.
+func (c geoClient) eutilsGet(ctx context.Context, operation string, query url.Values, check func([]byte) error) ([]byte, error) {
 	query.Set("tool", "schades")
 	if c.email != "" {
 		query.Set("email", c.email)
@@ -166,46 +203,30 @@ func (c geoClient) entrez(ctx context.Context, operation string, query url.Value
 		query.Set("api_key", c.apiKey)
 	}
 	address := c.eutils + "/" + operation + "?" + query.Encode()
-	for attempt := 0; ; attempt++ {
+	for attempt := 1; ; attempt++ {
 		res, err := c.get(ctx, address)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if res.StatusCode == http.StatusOK {
-			defer res.Body.Close()
-			data, err := readGEOMetadata(res.Body)
-			if err != nil {
-				return err
-			}
-			var envelope struct {
-				Error json.RawMessage `json:"error"`
-			}
-			if err := json.Unmarshal(data, &envelope); err != nil {
-				return fmt.Errorf("invalid NCBI GEO response: %w", err)
-			}
-			if len(envelope.Error) > 0 {
-				return errors.New("NCBI GEO rejected the metadata request")
-			}
-			return json.Unmarshal(data, result)
+		if res.StatusCode != http.StatusOK {
+			res.Body.Close()
+			return nil, fmt.Errorf("NCBI request failed: HTTP %d %s", res.StatusCode, http.StatusText(res.StatusCode))
 		}
+		data, err := readGEOMetadata(res.Body)
 		res.Body.Close()
-		if res.StatusCode != http.StatusTooManyRequests || attempt == 2 {
-			return fmt.Errorf("NCBI GEO metadata request failed: HTTP %d %s", res.StatusCode, http.StatusText(res.StatusCode))
+		if err == nil {
+			err = check(data)
 		}
-		delay := time.Duration(attempt+1) * time.Second
-		header := res.Header.Get("Retry-After")
-		if seconds, err := strconv.Atoi(header); err == nil && seconds > 0 {
-			// A GEO metadata command has a 30-second deadline.
-			delay = max(delay, time.Duration(min(seconds, 30))*time.Second)
-		} else if until, err := http.ParseTime(header); err == nil {
-			delay = max(delay, time.Until(until))
+		if err == nil {
+			return data, nil
 		}
-		timer := time.NewTimer(delay)
+		if attempt == 3 {
+			return nil, err
+		}
 		select {
 		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
+			return nil, fmt.Errorf("%w (ran out of time to retry)", err)
+		case <-time.After(time.Duration(attempt)*c.retryDelay + rand.N(c.retryDelay+1)):
 		}
 	}
 }
@@ -225,7 +246,7 @@ func (c geoClient) get(ctx context.Context, address string) (*http.Response, err
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
-		return nil, fmt.Errorf("request to NCBI GEO failed: %w", err)
+		return nil, fmt.Errorf("request to %s failed: %w", req.URL.Host, err)
 	}
 	return res, nil
 }

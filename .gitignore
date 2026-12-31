@@ -3,3 +3,5 @@
 /schades.exe
 .env
 .env.*
+__pycache__/
+*.pyc

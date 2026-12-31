@@ -1,19 +1,19 @@
-### New: FlyBase
+### Marker curation and evidence lookup
 
-`schades flybase` calls the official [FlyBase MCP server](https://github.com/FlyBase/flybase-mcp) from any shell. It covers gene reports, expression, orthologs, stocks, alleles, interactions, ontology terms, sequences, and BLAST. No login, API key, or MCP client is required.
+`schades curate` compares ranked marker lists across clusters and links matching genes to cited claims. Supply a CSV with `cluster,gene,rank,pct_in,pct_out`. Use `--fly-brain` for the bundled adult fly brain reference. The command leaves cell identity and anatomical interpretation to the reviewer.
 
 ```sh
-schades flybase tools
-schades flybase call validate_ids --arg ids=esg --arg ids=Dl --arg ids=klu
-schades flybase call get_report --arg id=esg --arg sections=flycellatlas
+schades curate --markers markers.csv --cluster C7 --fly-brain
+schades flybase genes esg Dl klu
+schades drscdb datasets --species Drosophila --tissue midgut
+schades drscdb enrich --species Drosophila --gene esg --gene Dl --gene zfh2
 ```
 
-- `flybase tools` lists the live tools; `flybase tools NAME` shows one tool's arguments
-- `flybase call` encodes `--arg NAME=VALUE` using the tool's own schema; repeat a name to pass a list
-- `--args-file PATH` reads arguments from a JSON file, for long gene lists
-- Tool errors, including ambiguous gene symbols in a report lookup, exit nonzero with FlyBase's message
+- `flybase genes` links fly gene names, identifiers and Gene Ontology terms.
+- `drscdb` searches published datasets, looks up single genes and tests gene lists for enrichment.
+- Repeated HTTP 503 responses stop after three attempts and return exit status 3. Callers can continue with another source.
 
-Arguments are sent to FlyBase, including any sequence submitted to BLAST.
+The bundled brain review runs offline. Online lookups send query terms to their respective services.
 
 ### Install or upgrade
 
@@ -38,6 +38,6 @@ if ($LASTEXITCODE -eq 0) {
 
 If PowerShell blocks the downloaded script, review it and run `Unblock-File -LiteralPath .\install.ps1` before retrying.
 
-You can also download a binary below. `darwin` means macOS; `amd64` means x64.
+You can also download a binary below. `darwin` means macOS and `amd64` means x64.
 
 See the [README](https://github.com/6namdang/schades#readme) for the tutorial and full command guide.
